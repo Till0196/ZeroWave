@@ -554,9 +554,7 @@ pub fn removed(device: &wgpu::Device) -> Option<String> {
     }
     #[cfg(all(feature = "d3d12", windows))]
     {
-        use wgpu::hal::api::Dx12;
-        // SAFETY: as_hal の間だけ借り、参照カウントを増やしたコピーだけを持ち出す。
-        let raw = unsafe { device.as_hal::<Dx12>().map(|hal| hal.raw_device().clone()) }?;
+        let raw = crate::output::video::dx12::device(device)?;
         // SAFETY: 参照を持っているデバイス。外れていなければ S_OK。
         if let Err(error) = unsafe { raw.GetDeviceRemovedReason() } {
             let why = format!("D3D12 のデバイスが外れた（{error}）");
@@ -584,10 +582,8 @@ pub fn lose_for_test(device: &wgpu::Device) {
     tracing::warn!("試験のため GPU デバイスを失わせる");
     #[cfg(all(feature = "d3d12", windows))]
     {
-        use wgpu::hal::api::Dx12;
         use windows::core::Interface;
-        // SAFETY: as_hal の間だけ借り、参照カウントを増やしたコピーだけを持ち出す。
-        let raw = unsafe { device.as_hal::<Dx12>().map(|hal| hal.raw_device().clone()) };
+        let raw = crate::output::video::dx12::device(device);
         if let Some(five) = raw.and_then(|raw| {
             raw.cast::<windows::Win32::Graphics::Direct3D12::ID3D12Device5>()
                 .ok()
@@ -616,11 +612,7 @@ fn say_when_lost(device: &wgpu::Device, which: &'static str, opened: u64) {
     }));
     // D3D12 ならロストの理由（`GetDeviceRemovedReason`）も残す。wgpu の知らせには含まれない。
     #[cfg(all(feature = "d3d12", windows))]
-    let raw = {
-        use wgpu::hal::api::Dx12;
-        // SAFETY: as_hal の間だけ借り、参照カウントを増やしたコピーだけを持ち出す。
-        unsafe { device.as_hal::<Dx12>().map(|hal| hal.raw_device().clone()) }
-    };
+    let raw = crate::output::video::dx12::device(device);
     device.set_device_lost_callback(move |reason, message| {
         if reason != wgpu::DeviceLostReason::Destroyed {
             tracing::warn!("GPU デバイスロスト（{which}、{reason:?}）: {message}");

@@ -4,6 +4,8 @@
 //! D3D12 のバックエンドが使うヘルパー：リソース、wgpu へのラップ、フェンス、生のキュー。
 
 use wgpu::hal::api::Dx12;
+
+use crate::output::video::dx12;
 use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device1, ID3D11Device5, ID3D11DeviceContext4, ID3D11Fence, ID3D11Texture2D,
@@ -13,15 +15,11 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 pub(super) fn device(device: &wgpu::Device) -> Result<ID3D12Device, String> {
-    // SAFETY: デバイスを借りて、参照カウントを一つ足して持つ。
-    unsafe { device.as_hal::<Dx12>().map(|hal| hal.raw_device().clone()) }
-        .ok_or_else(|| String::from("D3D12 のデバイスではない"))
+    dx12::device(device).ok_or_else(|| String::from("D3D12 のデバイスではない"))
 }
 
 pub(super) fn queue(queue: &wgpu::Queue) -> Result<ID3D12CommandQueue, String> {
-    // SAFETY: キューを借りて、参照カウントを一つ足して持つ。
-    unsafe { queue.as_hal::<Dx12>().map(|hal| hal.as_raw().clone()) }
-        .ok_or_else(|| String::from("D3D12 のキューではない"))
+    dx12::queue(queue).ok_or_else(|| String::from("D3D12 のキューではない"))
 }
 
 /// 同時アクセスのフラグ付き：キューや API を跨ぐと COMMON に戻る。
@@ -83,7 +81,7 @@ pub(super) fn wrap(
     // SAFETY: このデバイスで今作った、記述どおりのリソース。
     unsafe {
         let hal = wgpu::hal::dx12::Device::texture_from_raw(
-            resource,
+            dx12::theirs(resource),
             format,
             wgpu::TextureDimension::D2,
             extent,
@@ -126,7 +124,7 @@ pub(super) fn wrap_plane(
     // SAFETY: このデバイスで作った 2 プレーンのリソースで、プレーンの番号も大きさもそのリソースの範囲内。
     unsafe {
         let hal = wgpu::hal::dx12::Device::texture_from_raw(
-            resource,
+            dx12::theirs(resource),
             format,
             wgpu::TextureDimension::D2,
             extent,

@@ -17,7 +17,7 @@ vaapi = ["dep:ash"]
 v4l2 = ["dep:ash"]
 wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:wayland-backend"]
 nvdec = ["dep:ash"]
-d3d12 = ["dep:windows", "dep:ash"]
+d3d12 = ["dep:windows", "dep:windows-hal", "dep:ash"]
 mediafoundation = ["dep:windows"]
 amf = ["dep:windows"]
 qsv = []
@@ -98,6 +98,11 @@ windows = { version = "0.101", default-features = false, features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_Devices_FunctionDiscovery",
+], optional = true }
+# wgpu-hal とやりとりする D3D12・DXGI の型（src/output/video/dx12.rs）。版は wgpu-hal の windows と揃える。
+windows-hal = { package = "windows", version = "0.62", default-features = false, features = [
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
 ], optional = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]

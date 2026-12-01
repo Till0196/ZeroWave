@@ -741,7 +741,10 @@ fn shared_buffer(
     let opened = placed_buffer(worker, &opened, total)?;
     // SAFETY: このデバイスで今作った、記述子どおりのバッファ。
     let wrapped = unsafe {
-        let hal = wgpu::hal::dx12::Device::buffer_from_raw(buffer, total);
+        let hal = wgpu::hal::dx12::Device::buffer_from_raw(
+            crate::output::video::dx12::theirs(buffer),
+            total,
+        );
         render.create_buffer_from_hal::<Dx12>(
             hal,
             &wgpu::BufferDescriptor {

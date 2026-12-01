@@ -177,7 +177,10 @@ fn export(
     };
     // SAFETY: このデバイスで今作った、記述どおりのバッファ。
     let buffer = unsafe {
-        let hal = wgpu::hal::dx12::Device::buffer_from_raw(resource, size);
+        let hal = wgpu::hal::dx12::Device::buffer_from_raw(
+            crate::output::video::dx12::theirs(resource),
+            size,
+        );
         device.create_buffer_from_hal::<Dx12>(
             hal,
             &wgpu::BufferDescriptor {

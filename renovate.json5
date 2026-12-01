@@ -20,6 +20,11 @@
       matchDepNames: ['egui', 'egui-winit', 'egui-wgpu', 'egui_glow'],
       groupName: 'egui',
     },
+    // wgpu-hal の windows と同じ版でなければならない。wgpu を上げるときに一緒に上げる。
+    {
+      matchDepNames: ['windows-hal'],
+      enabled: false,
+    },
   ],
   customDatasources: {
     zig: {
