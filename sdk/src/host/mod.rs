@@ -391,6 +391,33 @@ pub struct HostState {
     net: Box<dyn crate::net::Session>,
     conns: conn::Conns,
     limits: Limits,
+    /// `zw_layer_v1.present` で出した絵を受け取る（[`LayerInstance::on_present`]）。
+    presenter: Option<Presenter>,
+    /// 最後に絵を取った大きさ。`present` で canvas の絵を出すときもこの大きさにする。
+    area: (u32, u32),
+    /// 数が進むと `zw_clock_v1.sleep` が待つのをやめる（[`LayerInstance::interrupt_by`]）。
+    interrupt: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// `zw_clock_v1.sleep` で待てる（レイヤーだけ）。
+    sleeps: bool,
+    call: Call,
+}
+
+/// いまの呼び出し。`sleep` は始まってから `interrupt` が進んでいれば待たず、待った分だけ時間の
+/// 見張り（`Limits::patience`）を延ばす。
+#[derive(Debug)]
+pub(crate) struct Call {
+    pub(crate) began: std::time::Instant,
+    pub(crate) slept: std::time::Duration,
+    pub(crate) interrupt: u64,
+}
+
+/// 呼び出しの途中で出された絵の行き先。`None` は消えた。
+pub(crate) struct Presenter(pub(crate) Box<dyn FnMut(Painted) + Send>);
+
+impl std::fmt::Debug for Presenter {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Presenter")
+    }
 }
 
 /// guest が `drop` しないまま作り続けても伸びないよう、数と合計に上限を置く。超えたら番号 0。
@@ -534,6 +561,15 @@ impl Made {
                 net: crate::net::session(),
                 conns: Slots::with_most(16),
                 limits,
+                presenter: None,
+                area: (0, 0),
+                interrupt: std::sync::Arc::default(),
+                sleeps: false,
+                call: Call {
+                    began: std::time::Instant::now(),
+                    slept: std::time::Duration::ZERO,
+                    interrupt: 0,
+                },
             },
         );
         store.limiter(|state| state);
@@ -579,7 +615,13 @@ impl Made {
     }
 
     fn armed(&mut self) -> &mut Store<HostState> {
-        let patience = self.store.data().limits.patience;
+        let state = self.store.data_mut();
+        state.call = Call {
+            began: std::time::Instant::now(),
+            slept: std::time::Duration::ZERO,
+            interrupt: state.interrupt.load(std::sync::atomic::Ordering::Acquire),
+        };
+        let patience = state.limits.patience;
         self.store.set_epoch_deadline(ticks(patience));
         &mut self.store
     }

@@ -28,6 +28,7 @@ pub enum ToBroadcast {
         out: Out,
     },
     Key(zwsdk::layer::Key),
+    KeyUp(zwsdk::layer::Key),
     /// `tune` は [`Self::Out`] と同じ。選局の通知より先に届いた新しい局の情報を消さないため。
     Broadcast {
         broadcast: zwsdk::layer::Broadcast,
@@ -383,6 +384,7 @@ impl Thread {
         match message {
             ToBroadcast::Out { .. } => unreachable!("Out は take が受ける"),
             ToBroadcast::Key(key) => self.tell(Want::Keys, Message::Key(key), &[]),
+            ToBroadcast::KeyUp(key) => self.tell(Want::Keys, Message::KeyUp(key), &[]),
             ToBroadcast::Clock(unix, recorded) => {
                 self.tell(Want::Clock, Message::Clock { unix, recorded }, &[]);
             }

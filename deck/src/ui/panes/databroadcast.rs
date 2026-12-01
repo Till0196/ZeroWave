@@ -149,6 +149,12 @@ pub fn loading(ui: &egui::Ui, page: Rect, size: f32) {
         .galley(band.min + vec2(pad, pad), galley, Color32::WHITE);
 }
 
+/// 押して離した。画面のリモコンのボタンは、離すのを押すのと分けられない。
+pub fn tap(to: &std::sync::mpsc::SyncSender<zwcore::data::ToBroadcast>, key: zwsdk::layer::Key) {
+    let _ = to.try_send(zwcore::data::ToBroadcast::Key(key));
+    let _ = to.try_send(zwcore::data::ToBroadcast::KeyUp(key));
+}
+
 /// 色・矢印・決定・数字は文書がその組を取るときだけ文書のもの（TR-B14 第二分冊 2.1.10）。
 /// 修飾キー付きは文書へ送らない（割り当ての方で使う）。
 pub fn remote_key(

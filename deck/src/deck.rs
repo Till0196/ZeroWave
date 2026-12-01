@@ -50,6 +50,8 @@ pub struct Deck {
     bar: f32,
     told_area: Option<(u32, u32, u32, u32)>,
     to_broadcast: SyncSender<ToBroadcast>,
+    /// 押したときに文書へ送ったキー。離したらそのキーの `KeyUp` を送る。
+    held_keys: Vec<(egui::Key, zwsdk::layer::Key)>,
     shown_broadcast: zwcore::data::Latest,
     shown_captions: zwcore::data::LatestCaptions,
     shown_layers: zwcore::layers::Latest,
@@ -174,6 +176,7 @@ impl Deck {
             from_stage,
             to_panes,
             to_broadcast,
+            held_keys: Vec::new(),
             shown_broadcast,
             shown_captions,
             shown_layers,

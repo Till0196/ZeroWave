@@ -13,31 +13,41 @@ impl Deck {
         window: &Arc<Window>,
         strip_rect: Option<egui::Rect>,
     ) {
-        // 止めるのは文字の欄に入力している間だけ（egui は Tab でボタンにもフォーカスを渡すので、
-        // 「何かにフォーカスがある」で止めると全部のキーが効かなくなる）。
-        if ctx.text_edit_focused() {
-            return;
-        }
-        let pressed: Vec<(egui::Key, egui::Modifiers, bool)> = ctx.input(|input| {
+        let events: Vec<(egui::Key, egui::Modifiers, bool, bool)> = ctx.input(|input| {
             input
                 .events
                 .iter()
                 .filter_map(|event| match event {
                     egui::Event::Key {
                         key,
-                        pressed: true,
+                        pressed,
                         repeat,
                         modifiers,
                         ..
-                    } => Some((*key, *modifiers, *repeat)),
+                    } => Some((*key, *modifiers, *repeat, *pressed)),
                     _ => None,
                 })
                 .collect()
         });
-        self.wheel(ctx, strip_rect);
+        // 止めるのは文字の欄に入力している間だけ（egui は Tab でボタンにもフォーカスを渡すので、
+        // 「何かにフォーカスがある」で止めると全部のキーが効かなくなる）。離したキーは止めない。
+        let typing = ctx.text_edit_focused();
+        if !typing {
+            self.wheel(ctx, strip_rect);
+        }
         let keys_taken = self.keys_taken();
         let takes = |group: &str| keys_taken.iter().any(|g| g == group);
-        for (key, modifiers, repeat) in pressed {
+        for (key, modifiers, repeat, pressed) in events {
+            if !pressed {
+                if let Some(at) = self.held_keys.iter().position(|(held, _)| *held == key) {
+                    let (_, remote) = self.held_keys.swap_remove(at);
+                    let _ = self.to_broadcast.try_send(ToBroadcast::KeyUp(remote));
+                }
+                continue;
+            }
+            if typing {
+                continue;
+            }
             // 全画面の Esc はウィンドウ表示に戻す。割り当てより先、文書より先。
             if key == egui::Key::Escape && !repeat && window.fullscreen().is_some() {
                 window.set_fullscreen(None);
@@ -50,6 +60,7 @@ impl Deck {
                         self.asked_for_data();
                     }
                     let _ = self.to_broadcast.try_send(ToBroadcast::Key(remote));
+                    self.held_keys.push((key, remote));
                 }
                 continue;
             }
@@ -202,6 +213,10 @@ impl Deck {
         self.say(ToStage::Replugged(streams));
     }
 
+    fn tap(&self, key: zwsdk::layer::Key) {
+        ui::panes::databroadcast::tap(&self.to_broadcast, key);
+    }
+
     /// データ放送の文書が使うと宣言しているキーの組（`used-key-list`）。
     fn keys_taken(&self) -> Vec<String> {
         if !self.broadcast_on {
@@ -282,7 +297,6 @@ impl Deck {
         let takes = |group: &str| keys_taken.iter().any(|g| g == group);
         let numeric = takes("numeric-tuning");
         let seekable = self.scene.progress.is_some();
-        let to_document = |key: zwsdk::layer::Key| ToBroadcast::Key(key);
         let act = match pressed {
             Pressed::Band(_) => return,
             Pressed::Number { band, number } => {
@@ -293,9 +307,7 @@ impl Deck {
                         11 | 12 => return,
                         n => n,
                     };
-                    let _ = self
-                        .to_broadcast
-                        .try_send(to_document(zwsdk::layer::Key::Digit(digit)));
+                    self.tap(zwsdk::layer::Key::Digit(digit));
                     return;
                 }
                 Act::TuneRemote { band, number }
@@ -353,39 +365,29 @@ impl Deck {
                     Pressed::Enter => zwsdk::layer::Key::Enter,
                     _ => zwsdk::layer::Key::Back,
                 };
-                let _ = self.to_broadcast.try_send(to_document(key));
+                self.tap(key);
                 return;
             }
             // 色ボタンと d は文書が出ていなくても渡す（d が文書を起動する）。
             Pressed::Blue => {
-                let _ = self
-                    .to_broadcast
-                    .try_send(to_document(zwsdk::layer::Key::Blue));
+                self.tap(zwsdk::layer::Key::Blue);
                 return;
             }
             Pressed::Red => {
-                let _ = self
-                    .to_broadcast
-                    .try_send(to_document(zwsdk::layer::Key::Red));
+                self.tap(zwsdk::layer::Key::Red);
                 return;
             }
             Pressed::Green => {
-                let _ = self
-                    .to_broadcast
-                    .try_send(to_document(zwsdk::layer::Key::Green));
+                self.tap(zwsdk::layer::Key::Green);
                 return;
             }
             Pressed::Yellow => {
-                let _ = self
-                    .to_broadcast
-                    .try_send(to_document(zwsdk::layer::Key::Yellow));
+                self.tap(zwsdk::layer::Key::Yellow);
                 return;
             }
             Pressed::Data => {
                 self.asked_for_data();
-                let _ = self
-                    .to_broadcast
-                    .try_send(to_document(zwsdk::layer::Key::DataButton));
+                self.tap(zwsdk::layer::Key::DataButton);
                 return;
             }
             Pressed::Captions => {

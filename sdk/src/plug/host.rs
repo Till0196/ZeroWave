@@ -88,6 +88,12 @@ mod wasm {
     unsafe extern "C" {
         pub safe fn unix_ms() -> f64;
         pub safe fn monotonic_ms() -> f64;
+        pub safe fn sleep(ms: u32) -> u32;
+    }
+
+    #[link(wasm_import_module = "zw_layer_v1")]
+    unsafe extern "C" {
+        pub safe fn present(ptr: *const u8, len: u32) -> u32;
     }
 
     // guest のメモリーの `dst` へ書くので safe にしない。
@@ -394,6 +400,36 @@ pub fn monotonic_ms() -> f64 {
             .elapsed()
             .as_secs_f64()
             * 1000.0
+    }
+}
+
+/// `ms` ミリ秒、このスレッドを止めて待つ。本体が選局やレイヤーの停止で打ち切れば偽。
+pub fn sleep(ms: u32) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        wasm::sleep(ms) != 0
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::sleep(std::time::Duration::from_millis(u64::from(ms)));
+        true
+    }
+}
+
+/// レイヤーの呼び出しの途中で絵を出す（`frame` を待たずに）。`None` は消す。出せたら真。
+pub fn present(painted: &crate::plug::Painted) -> bool {
+    let bytes = match painted {
+        Some((frame, rgba)) => crate::layer::encode_frame(frame, rgba),
+        None => Vec::new(),
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
+        wasm::present(bytes.as_ptr(), bytes.len() as u32) != 0
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = bytes;
+        false
     }
 }
 

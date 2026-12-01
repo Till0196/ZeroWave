@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use wasmtime::{Caller, Linker};
+use wasmtime::{AsContextMut, Caller, Linker};
 
 use crate::abi;
 use crate::host::{HostState, guest_text, since_epoch};
@@ -259,6 +259,27 @@ pub(super) fn header_lines(state: &HostState, buf: u32) -> Vec<(String, String)>
         .collect()
 }
 
+/// `how_long` だけ待つ。`interrupt` が `seen` から進んだら途中でやめて偽を返す。
+fn sleep(
+    how_long: std::time::Duration,
+    interrupt: &std::sync::atomic::AtomicU64,
+    seen: u64,
+) -> bool {
+    use std::sync::atomic::Ordering;
+    const STEP: std::time::Duration = std::time::Duration::from_millis(10);
+    let began = std::time::Instant::now();
+    loop {
+        if interrupt.load(Ordering::Acquire) != seen {
+            return false;
+        }
+        let left = how_long.saturating_sub(began.elapsed());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(STEP));
+    }
+}
+
 fn give(caller: &mut Caller<'_, HostState>, bytes: Option<Vec<u8>>) -> u32 {
     bytes.map_or(0, |bytes| caller.data_mut().put_buf(bytes))
 }
@@ -272,6 +293,34 @@ pub(crate) fn link(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
         "monotonic_ms",
         |caller: Caller<'_, HostState>| -> f64 {
             caller.data().began.elapsed().as_secs_f64() * 1000.0
+        },
+    )?;
+    linker.func_wrap(
+        abi::import::CLOCK,
+        "sleep",
+        |mut caller: Caller<'_, HostState>, ms: u32| -> u32 {
+            let state = caller.data();
+            if !state.sleeps {
+                return 0;
+            }
+            let (interrupt, seen) = (
+                std::sync::Arc::clone(&state.interrupt),
+                state.call.interrupt,
+            );
+            let began = std::time::Instant::now();
+            let slept = sleep(
+                std::time::Duration::from_millis(u64::from(ms)),
+                &interrupt,
+                seen,
+            );
+            let state = caller.data_mut();
+            state.call.slept += began.elapsed();
+            let busy = state.call.began.elapsed().saturating_sub(state.call.slept);
+            let left = state.limits.patience.saturating_sub(busy);
+            caller
+                .as_context_mut()
+                .set_epoch_deadline(super::ticks(left));
+            u32::from(slept)
         },
     )?;
     linker.func_wrap(
@@ -495,6 +544,32 @@ pub(crate) fn link(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_sleep_waits_unless_interrupted() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{Duration, Instant};
+
+        let interrupt = Arc::new(AtomicU64::new(0));
+        let began = Instant::now();
+        assert!(super::sleep(Duration::from_millis(30), &interrupt, 0));
+        assert!(began.elapsed() >= Duration::from_millis(30));
+
+        let other = Arc::clone(&interrupt);
+        let poke = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            other.fetch_add(1, Ordering::Release);
+        });
+        let began = Instant::now();
+        assert!(!super::sleep(Duration::from_secs(10), &interrupt, 0));
+        assert!(began.elapsed() < Duration::from_secs(2));
+        poke.join().unwrap();
+        assert!(
+            !super::sleep(Duration::from_secs(10), &interrupt, 0),
+            "一度進んだら同じ呼び出しでは待たない"
+        );
+    }
 
     #[test]
     fn the_receiver_settings_are_seen_as_they_change() {
