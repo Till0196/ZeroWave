@@ -79,7 +79,7 @@ wayland-backend = { version = "0.3", features = ["client_system", "dlopen"], opt
 
 # windows クレートはほかの OS ではビルドできない。D3D12 の動画デコードの API は Win32_Media_MediaFoundation にある。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", default-features = false, features = [
+windows = { version = "0.101", default-features = false, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D_Fxc",
