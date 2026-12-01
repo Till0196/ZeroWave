@@ -169,25 +169,27 @@ impl Stage {
         self.apply_channel_prefs(&file);
         self.catalog_due = true;
         let now = self.live.as_ref().and_then(|live| live.url.clone());
-        let wanted =
-            first_source(&file, &name).filter(|_| !uses_source(&file, &name, now.as_deref()));
         let named = if name.is_empty() {
             crate::ui::panes::settings::ALL
         } else {
             &name
         };
         self.profile_pending = false;
-        match wanted {
+        let Some(wanted) = first_source(&file, &name) else {
+            self.toast("このプロファイルで使えるソースがありません。");
+            return;
+        };
+        let switching = !uses_source(&file, &name, now.as_deref());
+        if self.player_mode {
             // 再生モード中はソースに触らない（替えると放送へ連れ戻す）。
-            Some(wanted) if Some(wanted.came()) != now && self.player_mode => {
-                self.profile_pending = true;
-                self.toast(&format!(
-                    "プロファイル：{named}\nソースは再生モードを終えたときに切り替えます。"
-                ));
-            }
-            Some(wanted) if Some(wanted.came()) != now => self.switch_source(wanted),
-            Some(_) => self.toast(&format!("プロファイル：{named}")),
-            None => self.toast("このプロファイルで使えるソースがありません。"),
+            self.profile_pending = switching;
+            self.toast(&format!(
+                "プロファイル：{named}\nソースは再生モードを終えたときに切り替えます。"
+            ));
+        } else if switching {
+            self.switch_source(wanted);
+        } else {
+            self.toast(&format!("プロファイル：{named}"));
         }
     }
 
