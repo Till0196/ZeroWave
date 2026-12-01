@@ -677,7 +677,8 @@ impl Stage {
 
     /// 一覧に無い選べる局を TV として入れる。ある局には触れない。ソースごとに一度。
     pub(super) fn seed_roster(&mut self) {
-        if self.roster_seeded {
+        // 再生モードの番組表には再生している局しか無く、番組表の対象でない局もテレビとして足してしまう。抜けてから。
+        if self.roster_seeded || self.recording_guide {
             return;
         }
         let Some(live) = self.live.as_ref() else {
