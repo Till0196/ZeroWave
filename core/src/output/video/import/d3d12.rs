@@ -8,22 +8,18 @@ use wgpu::hal::api::Dx12;
 use windows::core::Interface;
 
 use crate::decode::d3d12::Frame;
+use crate::output::video::dx12;
 
 use crate::output::video::Error;
 
 /// このプロセスのデコーダーに、wgpu が開いたデバイスを使わせる。以後、デコード用に別のデバイスは開かない。
 /// Vulkan でレンダリングするときは、同じ GPU の D3D12 のデバイスを使わせ、フレームは共有したバッファで受け取る。
 pub fn adopt(device: &wgpu::Device) {
-    match raw_device(device).or_else(|| super::d3d12_vulkan::beside(device)) {
+    match dx12::device(device).or_else(|| super::d3d12_vulkan::beside(device)) {
         Some(raw) => crate::decode::d3d12::dx::adopt(&raw),
         // D3D12 でも、取り込める Vulkan でもない。対は一緒に動く（[`crate::decode::d3d12::dx::refuse`]）。
         None => crate::decode::d3d12::dx::refuse(),
     }
-}
-
-fn raw_device(device: &wgpu::Device) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Device> {
-    // SAFETY: as_hal の間だけ借り、参照カウントを増やしたコピーだけを持ち出す。
-    unsafe { device.as_hal::<Dx12>().map(|hal| hal.raw_device().clone()) }
 }
 
 /// 一フレームのプレーンのビューと、それを使い終わるまで持っておく物。
@@ -79,7 +75,7 @@ impl std::fmt::Debug for Direct {
 
 impl Direct {
     pub fn new(device: &wgpu::Device) -> Option<Self> {
-        let raw = raw_device(device)?;
+        let raw = dx12::device(device)?;
         Some(Self {
             device: device.clone(),
             raw,
@@ -91,12 +87,10 @@ impl Direct {
         let views = self.views(frame)?;
         // 書き終わるのを、このキューの GPU の上で待つ（後の送信が読むのはそれから）。
         if let Some((fence, value)) = frame.ready.as_ref() {
-            // SAFETY: キューを借りて、生きているフェンスで待機を投入するだけ。
-            let waited = unsafe {
-                queue
-                    .as_hal::<Dx12>()
-                    .map(|hal| hal.as_raw().Wait(fence, *value))
-            };
+            let waited = dx12::queue(queue).map(|queue| {
+                // SAFETY: 生きているキューとフェンスで、待機を投入するだけ。
+                unsafe { queue.Wait(fence, *value) }
+            });
             if !matches!(waited, Some(Ok(()))) {
                 return Err(Error::Unsupported(
                     "a frame whose fence cannot be waited on",
@@ -129,7 +123,7 @@ impl Direct {
                 // SAFETY: このデバイスのテクスチャで、形式と大きさは宣言どおり。コピーを持つ間は有効。
                 let hal = unsafe {
                     wgpu::hal::dx12::Device::texture_from_raw(
-                        frame.texture.clone(),
+                        dx12::theirs(frame.texture.clone()),
                         format,
                         wgpu::TextureDimension::D2,
                         size,

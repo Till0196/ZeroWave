@@ -5,6 +5,8 @@
 //! [`filter`] は [`shader`] と同じ計算の Rust 版で、ゴールデンテストで突き合わせる。
 
 pub mod colour;
+#[cfg(all(feature = "wgpu", feature = "d3d12", windows))]
+pub mod dx12;
 pub mod field;
 pub mod fieldmatch;
 pub mod filter;

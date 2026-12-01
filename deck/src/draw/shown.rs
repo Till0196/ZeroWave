@@ -67,7 +67,7 @@ mod windows_impl {
             }
             // SAFETY: 取得したサーフェスをこの場で読むだけ。D3D12 でなければ取得できない。
             let hal = unsafe { surface.as_hal::<wgpu::hal::api::Dx12>() }?;
-            let chain = hal.swap_chain()?;
+            let chain: IDXGISwapChain3 = zwcore::output::video::dx12::ours(hal.swap_chain()?);
             self.mark(&chain);
             self.ask(&chain)
         }
