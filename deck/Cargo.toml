@@ -138,7 +138,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 
 [target.'cfg(target_os = "windows")'.dependencies]
 muda = { version = "0.22", default-features = false }
-windows = { version = "0.62", default-features = false, features = [
+windows = { version = "0.101", default-features = false, features = [
     "Win32_Foundation",
     "Win32_System_LibraryLoader",
     "Win32_Graphics_Dxgi",
