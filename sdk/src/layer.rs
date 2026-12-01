@@ -173,6 +173,8 @@ pub enum Message {
         pid: u16,
     },
     Key(Key),
+    /// 押していたキーを離した。古いプラグインは知らないので読み捨てる。
+    KeyUp(Key),
     Broadcast(Broadcast),
     Retuned,
     Sought,
@@ -304,6 +306,7 @@ pub fn encode_events(events: &[Event], audios: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
+/// 知らないイベント（本体より新しいプラグイン）はそれだけを捨てる。
 #[doc(hidden)]
 pub fn decode_events(bytes: &[u8]) -> (Vec<Event>, Vec<Vec<u8>>) {
     let Some((json, mut rest)) = split_line(bytes) else {
@@ -317,7 +320,12 @@ pub fn decode_events(bytes: &[u8]) -> (Vec<Event>, Vec<Vec<u8>>) {
         audios.push(audio.to_vec());
         rest = &tail[audio.len()..];
     }
-    (from_json(json).unwrap_or_default(), audios)
+    let events = from_json::<Vec<serde_json::Value>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|event| serde_json::from_value(event).ok())
+        .collect();
+    (events, audios)
 }
 
 fn split_line(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -361,6 +369,11 @@ mod tests {
             [Event::Fps(30), Event::Smooth(false)],
             "TypeScript の send"
         );
+        assert_eq!(
+            decode_events(b"[{\"Fps\":30},{\"Teleport\":1},\"Audio\"]\n").0,
+            [Event::Fps(30), Event::Audio],
+            "本体の知らないイベントだけを捨てる"
+        );
     }
 
     #[test]
@@ -368,6 +381,7 @@ mod tests {
         for message in [
             Message::Key(Key::DataButton),
             Message::Key(Key::Digit(3)),
+            Message::KeyUp(Key::Enter),
             Message::Section { pid: 0x1234 },
             Message::Popup(None),
             Message::Clock {

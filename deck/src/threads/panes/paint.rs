@@ -357,7 +357,7 @@ impl Screen {
             let _ = self.to_broadcast.try_send(ToBroadcast::Popup(popup_area));
         }
         if let Some(key) = remote {
-            let _ = self.to_broadcast.try_send(ToBroadcast::Key(key));
+            crate::ui::panes::databroadcast::tap(&self.to_broadcast, key);
         }
         if let Some(what) = pressed {
             let _ = self.requests.send(Request::Remote(what));

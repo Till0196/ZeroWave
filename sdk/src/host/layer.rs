@@ -12,7 +12,8 @@ use wasmtime::{Caller, Linker, TypedFunc};
 use crate::abi;
 use crate::draw::Canvas;
 use crate::host::{
-    HostState, Level, Made, guest_bytes, guest_memory, guest_text, since_epoch, write_guest,
+    HostState, Level, Made, Presenter, guest_bytes, guest_memory, guest_text, since_epoch,
+    write_guest,
 };
 use crate::slots::Slots;
 
@@ -45,6 +46,17 @@ impl Draw {
 
     fn root(&self) -> &Canvas {
         self.canvases.get(ROOT).expect("番号 1 は本体が作る")
+    }
+
+    /// 本体が作った番号 1 の canvas を、`area` の大きさで描く画面。`frame` の大きさもそれにする。
+    fn scene(&self, frame: &mut crate::layer::Frame, area: (u32, u32)) -> crate::draw::Scene {
+        frame.width = area.0.max(1);
+        frame.height = area.1.max(1);
+        if frame.size == (0.0, 0.0) {
+            frame.size = (self.root().width() as f32, self.root().height() as f32);
+        }
+        self.root()
+            .scene_for(f64::from(frame.width), f64::from(frame.height))
     }
 }
 
@@ -364,7 +376,73 @@ pub(crate) fn link(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
     linker.func_wrap(abi::import::LAYER, "unix_ms", || -> f64 {
         since_epoch().as_secs_f64() * 1000.0
     })?;
+    // 呼び出しの途中で絵を出す。形は `zw_layer_frame` の戻り値と同じ。出せたら 1。
+    linker.func_wrap(
+        abi::import::LAYER,
+        "present",
+        |mut caller: Caller<'_, HostState>, ptr: u32, len: u32| -> u32 {
+            let Some(bytes) = guest_bytes(&mut caller, ptr, len) else {
+                return 0;
+            };
+            let state = caller.data_mut();
+            let Some(painted) = presented(state, &bytes) else {
+                return 0;
+            };
+            match state.presenter.as_mut() {
+                Some(presenter) => {
+                    (presenter.0)(painted);
+                    1
+                }
+                None => 0,
+            }
+        },
+    )?;
     Ok(())
+}
+
+/// `present` で渡された絵。canvas の絵は最後に絵を取った大きさで RGBA にする。読めなければ `None`。
+fn presented(state: &HostState, bytes: &[u8]) -> Option<Painted> {
+    let Some((mut frame, rgba)) = crate::layer::decode_frame(bytes) else {
+        return Some(None);
+    };
+    let picture = match frame.source {
+        crate::layer::Source::Rgba => {
+            if !fits(&frame, rgba.len()) {
+                state.log(Level::Warning, &misfit(&frame, rgba.len()));
+                return None;
+            }
+            Picture::Rgba(rgba.to_vec())
+        }
+        crate::layer::Source::Canvas => {
+            let scene = state.draw.as_ref()?.scene(&mut frame, state.area);
+            let mut rgba = Vec::new();
+            crate::draw::Renderer::default().render_into(
+                &scene,
+                frame.width,
+                frame.height,
+                &mut rgba,
+            );
+            Picture::Rgba(rgba)
+        }
+    };
+    Some(Some((frame, picture)))
+}
+
+/// 幅×高さ×4 と長さが合うか。合わない画像は egui が assert で止まる。
+fn fits(frame: &crate::layer::Frame, len: usize) -> bool {
+    frame.width <= FRAME_SIDE_MOST
+        && frame.height <= FRAME_SIDE_MOST
+        && (frame.width as usize)
+            .checked_mul(frame.height as usize)
+            .and_then(|n| n.checked_mul(4))
+            == Some(len)
+}
+
+fn misfit(frame: &crate::layer::Frame, len: usize) -> String {
+    format!(
+        "画像のサイズ {}×{} と長さ {len} が合わないので破棄する",
+        frame.width, frame.height
+    )
 }
 
 const STDIO_LINE_MOST: usize = 8 << 10;
@@ -651,6 +729,7 @@ impl LayerInstance {
         config: &crate::layer::Config,
     ) -> Result<Self, String> {
         made.start()?;
+        made.store.data_mut().sleeps = true;
         let new: TypedFunc<u32, u32> = made.func(abi::export::LAYER_NEW)?;
         let message = made.func(abi::export::LAYER_MESSAGE)?;
         let tick = made.func(abi::export::LAYER_TICK)?;
@@ -746,6 +825,17 @@ impl LayerInstance {
         self.made.memory.data_size(&self.made.store) + self.made.store.data().bufs.bytes
     }
 
+    /// プラグインが呼び出しの途中で `present` した絵の行き先。`frame` と同じく `None` は消えた。
+    /// 呼び出しを行っているスレッドの上で呼ばれる。
+    pub fn on_present(&mut self, presenter: impl FnMut(Painted) + Send + 'static) {
+        self.made.store.data_mut().presenter = Some(Presenter(Box::new(presenter)));
+    }
+
+    /// `counter` を進めると、`sleep` で待っている呼び出しがすぐ戻る。ほかのスレッドから進めてよい。
+    pub fn interrupt_by(&mut self, counter: Arc<std::sync::atomic::AtomicU64>) {
+        self.made.store.data_mut().interrupt = counter;
+    }
+
     pub fn set_clock(&mut self, at: Option<Instant>) {
         if let Some(draw) = self.made.store.data_mut().draw.as_mut() {
             draw.clock = at;
@@ -767,6 +857,7 @@ impl LayerInstance {
     /// 画面は貼った絵の並びにし（絵は変わったときだけ描く）、そうでなければ RGBA にする。
     pub fn frame(&mut self, area: (u32, u32), sprites: bool) -> Result<Option<Painted>, String> {
         self.alive()?;
+        self.made.store.data_mut().area = area;
         let called = self.frame.call(self.made.armed(), self.handle);
         let out = self.check(abi::export::LAYER_FRAME, called)?;
         if out == 0 {
@@ -778,24 +869,9 @@ impl LayerInstance {
         };
         match frame.source {
             crate::layer::Source::Rgba => {
-                // 幅×高さ×4 と長さが合わない画像は egui が assert で止まる。
-                let fits = frame.width <= FRAME_SIDE_MOST
-                    && frame.height <= FRAME_SIDE_MOST
-                    && (frame.width as usize)
-                        .checked_mul(frame.height as usize)
-                        .and_then(|n| n.checked_mul(4))
-                        == Some(rgba.len());
-                if !fits {
-                    self.made.store.data().log(
-                        Level::Warning,
-                        &format!(
-                            "{}: 画像のサイズ {}×{} と長さ {} が合わないので破棄する",
-                            self.name,
-                            frame.width,
-                            frame.height,
-                            rgba.len()
-                        ),
-                    );
+                if !fits(&frame, rgba.len()) {
+                    let why = format!("{}: {}", self.name, misfit(&frame, rgba.len()));
+                    self.made.store.data().log(Level::Warning, &why);
                     return Ok(Some(None));
                 }
                 Ok(Some(Some((frame, Picture::Rgba(rgba.to_vec())))))
@@ -804,20 +880,15 @@ impl LayerInstance {
                 let Some(draw) = self.made.store.data().draw.as_ref() else {
                     return Ok(Some(None));
                 };
-                let (width, height) = (area.0.max(1), area.1.max(1));
-                let scene = draw.root().scene_for(f64::from(width), f64::from(height));
-                frame.width = width;
-                frame.height = height;
-                if frame.size == (0.0, 0.0) {
-                    frame.size = (draw.root().width() as f32, draw.root().height() as f32);
-                }
+                let scene = draw.scene(&mut frame, area);
                 if sprites && let Some(sprites) = scene.sprites() {
                     let placed = self.place(&sprites);
                     return Ok(Some(Some((frame, Picture::Sprites(placed)))));
                 }
                 self.sprites.clear();
                 let mut rgba = Vec::new();
-                self.renderer.render_into(&scene, width, height, &mut rgba);
+                self.renderer
+                    .render_into(&scene, frame.width, frame.height, &mut rgba);
                 Ok(Some(Some((frame, Picture::Rgba(rgba)))))
             }
         }

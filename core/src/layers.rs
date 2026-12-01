@@ -210,6 +210,8 @@ pub struct Run {
     to: Sender<ToLayer>,
     queued: Arc<std::sync::atomic::AtomicUsize>,
     plugin: Arc<Plugin>,
+    /// 進めるとプラグインが `sleep` で待つのをやめる。
+    interrupt: Arc<AtomicU64>,
 }
 
 /// レイヤーのキューにバッファしてよいデータの上限。レイヤーがスクリプトでハングしたときにだけ効く。
@@ -221,6 +223,7 @@ impl Run {
     }
 
     pub fn quit(&self) {
+        self.interrupt.fetch_add(1, Ordering::Release);
         let _ = self.to.send(ToLayer::Quit);
     }
 
@@ -231,7 +234,10 @@ impl Run {
     /// 断片は捨てずにバッファする（捨てると大きなモジュールが次の周期までそろわない）。
     /// [`LAYER_QUEUE_MOST`] を超えたらデータを持つものだけ捨てる。
     pub fn send(&self, message: Message, bytes: &[u8]) {
-        use std::sync::atomic::Ordering;
+        // 前の局・前の位置の文書を待っていても仕方がない。
+        if matches!(message, Message::Retuned | Message::Sought) {
+            self.interrupt.fetch_add(1, Ordering::Release);
+        }
         if !bytes.is_empty() {
             let queued = self.queued.fetch_add(bytes.len(), Ordering::Relaxed);
             if queued + bytes.len() > LAYER_QUEUE_MOST {
@@ -304,10 +310,11 @@ impl Spawner {
         static IDS: AtomicU64 = AtomicU64::new(1);
         let (to, rx) = channel();
         let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let interrupt = Arc::new(AtomicU64::new(0));
         let name = plugin.name().to_owned();
+        let id = IDS.fetch_add(1, Ordering::Relaxed);
         let thread = Worker {
             name: name.clone(),
-            id: IDS.fetch_add(1, Ordering::Relaxed),
             shown: std::cell::Cell::new(None),
             made_at: std::cell::Cell::new(Instant::now()),
             last: std::cell::RefCell::new(None),
@@ -320,8 +327,17 @@ impl Spawner {
             interval: std::cell::Cell::new(interval),
             manifest_interval: interval,
             smooth: std::cell::Cell::new(manifest.smooth.unwrap_or(true)),
-            latest: Arc::clone(&self.latest),
-            broadcast: Arc::clone(&self.broadcast),
+            out: Publisher {
+                name: name.clone(),
+                id,
+                place,
+                latest: Arc::clone(&self.latest),
+                broadcast: Arc::clone(&self.broadcast),
+                published: Arc::clone(&self.setup.present.published),
+                wake: Arc::clone(&self.setup.wake),
+            },
+            interrupt: Arc::clone(&interrupt),
+            presented: Arc::default(),
             from: self.from.clone(),
         };
         if let Err(error) = std::thread::Builder::new()
@@ -339,6 +355,7 @@ impl Spawner {
             to,
             queued,
             plugin: Arc::clone(plugin),
+            interrupt,
         })
     }
 
@@ -422,12 +439,14 @@ fn due_on_beat(since_made: Duration, gap: Duration, interval: Duration) -> bool 
 }
 
 fn is_key(message: &ToLayer) -> bool {
-    matches!(message, ToLayer::Message(Message::Key(_), _))
+    matches!(
+        message,
+        ToLayer::Message(Message::Key(_) | Message::KeyUp(_), _)
+    )
 }
 
 struct Worker {
     name: String,
-    id: u64,
     /// 最後に出した絵の並びの形（同じ形の間は画面を作り直さなくてよい）。
     shown: std::cell::Cell<Option<Shape>>,
     /// 今作っている一枚の、プラグインに見せた時刻。
@@ -446,9 +465,25 @@ struct Worker {
     manifest_interval: Duration,
     /// 絵の並びを一つ前の並びとの間で動かす。レイヤーが [`Event::Smooth`] で変える。
     smooth: std::cell::Cell<bool>,
+    out: Publisher,
+    /// [`Run::interrupt`] と同じ。
+    interrupt: Arc<AtomicU64>,
+    /// プラグインが `present` で絵を出した。次の絵は前の絵の並びと比べない。
+    presented: Arc<AtomicBool>,
+    from: Sender<FromLayer>,
+}
+
+/// 絵を画面へ渡す。プラグインが呼び出しの途中で出す絵（`present`）もここを通るので、
+/// ほかのスレッドへ渡せる物だけを持つ。
+#[derive(Clone)]
+struct Publisher {
+    name: String,
+    id: u64,
+    place: Place,
     latest: Latest,
     broadcast: crate::data::Latest,
-    from: Sender<FromLayer>,
+    published: Arc<AtomicU64>,
+    wake: crate::wake::Waker,
 }
 
 impl Worker {
@@ -485,8 +520,23 @@ impl Worker {
             .plugin
             .layer(logger(self.name.clone()), io, fonts, &config)
         {
-            Ok(layer) => {
+            Ok(mut layer) => {
                 tracing::info!("レイヤー {} を起動した（{:?}）", self.name, self.place);
+                layer.interrupt_by(Arc::clone(&self.interrupt));
+                let out = self.out.clone();
+                let presented = Arc::clone(&self.presented);
+                // 途中で出す絵はいつも RGBA。
+                layer.on_present(move |painted| {
+                    presented.store(true, Ordering::Relaxed);
+                    match painted {
+                        Some((frame, zwsdk::host::Picture::Rgba(rgba))) => {
+                            let picture = image(&frame, rgba);
+                            out.put(Some((frame, picture)), false);
+                        }
+                        Some((_, zwsdk::host::Picture::Sprites(_))) => {}
+                        None => out.put(None, false),
+                    }
+                });
                 Some(layer)
             }
             Err(error) => {
@@ -675,14 +725,17 @@ impl Worker {
             nvram::save(self.setup.nvram.as_deref(), &nvram.into_iter().collect());
         }
         let sprites = self.place != Place::At(Slot::Databroadcast) && self.setup.present.sprites();
-        match layer.frame(area, sprites) {
+        let frame = layer.frame(area, sprites);
+        if self.presented.swap(false, Ordering::Relaxed) {
+            self.shown.set(None);
+            self.last.replace(None);
+        }
+        match frame {
             Ok(None) => {}
             Ok(Some(None)) => self.publish(None),
             Ok(Some(Some((frame, picture)))) => {
                 let picture = match picture {
-                    zwsdk::host::Picture::Rgba(rgba) => {
-                        Picture::Image(Arc::new(Rgba::new(frame.width, frame.height, rgba)))
-                    }
+                    zwsdk::host::Picture::Rgba(rgba) => image(&frame, rgba),
                     zwsdk::host::Picture::Sprites(sprites) => {
                         let time = self.made_at.get();
                         let earlier = if self.smooth.get() {
@@ -746,6 +799,36 @@ impl Worker {
     }
 
     fn publish(&self, painted: Option<(Frame, Picture)>) {
+        let mut quiet = false;
+        if self.place != Place::At(Slot::Databroadcast) {
+            // 絵の並びは提示する側が提示のたびに読んで重ねるので、形が変わらなければ画面は作り直さなくてよい。
+            let now = painted
+                .as_ref()
+                .filter(|(_, picture)| matches!(picture, Picture::Sprites { .. }))
+                .map(|(frame, _)| shape(frame));
+            quiet = now.is_some() && self.shown.get() == now;
+            self.shown.set(now);
+            if now.is_none() {
+                self.last.replace(None);
+            }
+            let moving = painted.as_ref().is_some_and(|(_, picture)| {
+                matches!(picture, Picture::Sprites { sprites, earlier: Some(_), .. } if !sprites.is_empty())
+            });
+            if moving != self.moving.replace(moving) {
+                if moving {
+                    self.setup.present.moving.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    self.setup.present.moving.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
+        }
+        self.out.put(painted, quiet);
+    }
+}
+
+impl Publisher {
+    /// `quiet` なら画面を起こさない。
+    fn put(&self, painted: Option<(Frame, Picture)>, quiet: bool) {
         if self.place == Place::At(Slot::Databroadcast) {
             let shown = painted.map(|(frame, picture)| {
                 let layer = Layer {
@@ -776,26 +859,6 @@ impl Worker {
                 .filter(|layer| layer.name != self.name)
                 .cloned()
                 .collect();
-            // 絵の並びは提示する側が提示のたびに読んで重ねるので、形が変わらなければ画面は作り直さなくてよい。
-            let now = painted
-                .as_ref()
-                .filter(|(_, picture)| matches!(picture, Picture::Sprites { .. }))
-                .map(|(frame, _)| shape(frame));
-            let quiet = now.is_some() && self.shown.get() == now;
-            self.shown.set(now);
-            if now.is_none() {
-                self.last.replace(None);
-            }
-            let moving = painted.as_ref().is_some_and(|(_, picture)| {
-                matches!(picture, Picture::Sprites { sprites, earlier: Some(_), .. } if !sprites.is_empty())
-            });
-            if moving != self.moving.replace(moving) {
-                if moving {
-                    self.setup.present.moving.fetch_add(1, Ordering::Relaxed);
-                } else {
-                    self.setup.present.moving.fetch_sub(1, Ordering::Relaxed);
-                }
-            }
             if let Some((frame, picture)) = painted {
                 layers.push(Arc::new(Layer {
                     name: self.name.clone(),
@@ -807,13 +870,17 @@ impl Worker {
                 layers.sort_by_key(|layer| layer.place.order());
             }
             *latest = Arc::new(layers);
-            self.setup.present.published.fetch_add(1, Ordering::Release);
+            self.published.fetch_add(1, Ordering::Release);
             if quiet {
                 return;
             }
         }
-        (self.setup.wake)();
+        (self.wake)();
     }
+}
+
+fn image(frame: &Frame, rgba: Vec<u8>) -> Picture {
+    Picture::Image(Arc::new(Rgba::new(frame.width, frame.height, rgba)))
 }
 
 /// 不揮発メモリー（NVRAM）の保存先。
