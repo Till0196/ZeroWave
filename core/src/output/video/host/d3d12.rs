@@ -81,7 +81,7 @@ pub(super) fn wrap(
     // SAFETY: このデバイスで今作った、記述どおりのリソース。
     unsafe {
         let hal = wgpu::hal::dx12::Device::texture_from_raw(
-            dx12::theirs(resource),
+            dx12::theirs(&resource),
             format,
             wgpu::TextureDimension::D2,
             extent,
@@ -124,7 +124,7 @@ pub(super) fn wrap_plane(
     // SAFETY: このデバイスで作った 2 プレーンのリソースで、プレーンの番号も大きさもそのリソースの範囲内。
     unsafe {
         let hal = wgpu::hal::dx12::Device::texture_from_raw(
-            dx12::theirs(resource),
+            dx12::theirs(&resource),
             format,
             wgpu::TextureDimension::D2,
             extent,

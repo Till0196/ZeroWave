@@ -123,7 +123,7 @@ impl Direct {
                 // SAFETY: このデバイスのテクスチャで、形式と大きさは宣言どおり。コピーを持つ間は有効。
                 let hal = unsafe {
                     wgpu::hal::dx12::Device::texture_from_raw(
-                        dx12::theirs(frame.texture.clone()),
+                        dx12::theirs(&frame.texture),
                         format,
                         wgpu::TextureDimension::D2,
                         size,
