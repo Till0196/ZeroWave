@@ -45,7 +45,7 @@ fn shoot(
             .flat_map(|(id, deltas)| deltas.iter().map(move |delta| (id, delta)));
         for (id, delta) in deltas {
             let egui::ImageData::Color(image) = &delta.image;
-            let [width, height] = image.size;
+            let [width, height] = image.resolution();
             match delta.pos {
                 None => {
                     textures.insert(
@@ -53,7 +53,7 @@ fn shoot(
                         Texture {
                             width,
                             height,
-                            pixels: image.pixels.clone(),
+                            pixels: image.pixels().to_vec(),
                         },
                     );
                 }
@@ -63,7 +63,7 @@ fn shoot(
                             for column in 0..width {
                                 let at = (y + row) * texture.width + x + column;
                                 if at < texture.pixels.len() {
-                                    texture.pixels[at] = image.pixels[row * width + column];
+                                    texture.pixels[at] = image.pixels()[row * width + column];
                                 }
                             }
                         }

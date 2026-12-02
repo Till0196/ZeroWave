@@ -30,14 +30,14 @@ impl Textures {
                             continue;
                         };
                         let kept = Arc::make_mut(kept);
-                        let [width, height] = image.size;
-                        let stride = kept.size[0];
+                        let [width, height] = image.resolution();
+                        let stride = kept.width();
                         for y in 0..height {
                             let to = (y0 + y) * stride + x0;
                             let from = y * width;
                             if let (Some(target), Some(source)) = (
-                                kept.pixels.get_mut(to..to + width),
-                                image.pixels.get(from..from + width),
+                                kept.pixels_mut().get_mut(to..to + width),
+                                image.pixels().get(from..from + width),
                             ) {
                                 target.copy_from_slice(source);
                             }
@@ -260,11 +260,11 @@ fn fill(
 }
 
 fn sample(texture: &Texture<'_>, u: f32, v: f32) -> [f32; 4] {
-    let [w, h] = texture.image.size;
+    let [w, h] = texture.image.resolution();
     if w == 0 || h == 0 {
         return [255.0; 4];
     }
-    let pixels = &texture.image.pixels;
+    let pixels = texture.image.pixels();
     let at = |x: usize, y: usize| {
         pixels[y.min(h - 1) * w + x.min(w - 1)]
             .to_array()

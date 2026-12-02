@@ -93,7 +93,7 @@ pub fn sample(ctx: &egui::Context, face: &'static Face, text: &str, size: f32) -
     let shown = match &entry.slot {
         Slot::Shown(texture) => Some(Sample {
             texture: texture.id(),
-            size: texture.size_vec2() / scale,
+            size: texture.resolution_vec2() / scale,
         }),
         Slot::Asked => {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));

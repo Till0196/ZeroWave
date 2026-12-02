@@ -50,7 +50,7 @@ impl Textures {
         };
         let image = crate::ui::rgba_image(picture);
         if let Some((held, held_nearest, handle)) = self.held.get_mut(name)
-            && handle.size() == picture.size()
+            && handle.resolution() == picture.size()
         {
             handle.set(image, options);
             *held = Arc::downgrade(picture);
