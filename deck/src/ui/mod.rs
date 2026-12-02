@@ -199,7 +199,7 @@ pub fn draw_logo(
     let Some(texture) = logo.and_then(|logo| logo_texture(painter.ctx(), logo)) else {
         return false;
     };
-    let size = texture.size_vec2();
+    let size = texture.resolution_vec2();
     let scale = (rect.width() / size.x).min(rect.height() / size.y);
     let shown = egui::Rect::from_center_size(rect.center(), size * scale);
     painter.image(

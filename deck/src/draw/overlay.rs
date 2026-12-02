@@ -301,6 +301,7 @@ fn covered(
                 })
             }
             egui::epaint::Primitive::Callback(_) => job.clip_rect,
+            egui::epaint::Primitive::Clear(rect) => *rect,
         };
         let part = shape.intersect(job.clip_rect);
         if part.is_positive() {

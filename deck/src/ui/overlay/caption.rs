@@ -414,7 +414,7 @@ pub(super) fn glyph_mesh(
     let galley = painter.layout_no_wrap(letter.to_string(), font.clone(), color);
     let pos = seat(&galley, center, font.size, squeeze);
     let shape = egui::epaint::TextShape::new(pos, galley, color);
-    let atlas = painter.ctx().fonts(|f| f.font_image_size());
+    let atlas = painter.ctx().fonts(|f| f.font_image_resolution());
     let mut tessellator = egui::epaint::Tessellator::new(
         painter.pixels_per_point(),
         egui::epaint::TessellationOptions::default(),
