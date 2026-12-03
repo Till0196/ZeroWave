@@ -127,16 +127,37 @@ impl Named {
 }
 
 impl Pick {
-    pub(crate) fn from<'a>(&self, channels: &'a [Channel]) -> Option<&'a Channel> {
+    pub(crate) fn from(&self, channels: &[Channel]) -> Option<Channel> {
         match self {
-            Self::Named(named) => channels.iter().find(|channel| named.fits(channel)),
+            Self::Named(named) => channels.iter().find(|channel| named.fits(channel)).cloned(),
             Self::Exact(key) => channels
                 .iter()
                 .find(|channel| channel.key == Some(*key))
-                .or_else(|| channels.first()),
-            Self::First => channels.first(),
+                .cloned()
+                .or_else(|| {
+                    only_stream_of(channels, *key).map(|channel| Channel {
+                        key: Some(*key),
+                        ..channel.clone()
+                    })
+                })
+                .or_else(|| channels.first().cloned()),
+            Self::First => channels.first().cloned(),
         }
     }
+}
+
+/// 部分受信のサービスなど一覧に入れないサービスは、同じネットワークの TS が一覧に一つだけならそこで選ぶ。
+pub(crate) fn only_stream_of(channels: &[Channel], key: zwcore::guide::Key) -> Option<&Channel> {
+    let mut of_network = channels.iter().filter(|channel| {
+        channel
+            .key
+            .is_some_and(|other| other.network == key.network)
+    });
+    let first = of_network.next()?;
+    if of_network.any(|other| other.how != first.how) {
+        return None;
+    }
+    Some(first)
 }
 
 /// まだ接続していないソース。ウィンドウを先に開き、接続できなくても理由を出せるようバックグラウンドで接続する。

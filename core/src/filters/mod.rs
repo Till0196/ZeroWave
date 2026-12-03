@@ -241,7 +241,7 @@ impl Container {
             true
         };
         for at in 0..SEARCH.min(bytes.len()) {
-            if ts(at, 188) || ts(at, 192) {
+            if ts(at, 188) || ts(at, 192) || ts(at, 204) {
                 return Some(Self::Ts);
             }
             if tlv(at) {

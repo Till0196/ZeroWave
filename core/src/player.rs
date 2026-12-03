@@ -589,6 +589,15 @@ impl Player {
         self.drawn > 0
     }
 
+    /// 受信中の TS の中で番組を替える。選局し直さないので、受信中でなければ `false`。
+    pub fn switch_live_program(&self, service: u16) -> bool {
+        if !self.live_source || self.asking.is_none() {
+            return false;
+        }
+        self.ask(Ask::Program(service));
+        true
+    }
+
     pub fn ask(&self, ask: Ask) {
         if let Some(asking) = &self.asking {
             let _ = asking.send(ask);
@@ -732,6 +741,8 @@ pub enum Ask {
     Sound(usize),
     Picture(usize),
     DualMono(DualMono),
+    /// 同じ TS の別の番組へ。読み取りは続ける。
+    Program(u16),
     Tables,
     Guide,
 }

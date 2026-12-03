@@ -367,6 +367,18 @@ impl Stage {
                 .programs
                 .iter()
                 .any(|program| program.number == key.service);
+        // 部分受信の階層だけを出すチューナーでは、一覧どおりの TS でもフルセグのサービスが無い。
+        if !here
+            && actual == verifying.expected
+            && tables.programs.iter().all(|program| program.one_seg())
+        {
+            tracing::info!(
+                "{} は部分受信の階層しか受信できないため、チャンネル一覧との照合をやめる",
+                verifying.name
+            );
+            self.verifying = None;
+            return;
+        }
         let verifying = verifying.clone();
         let mut changed = write_carrier(&verifying.line, &verifying.carrier, actual, true);
         if here {
