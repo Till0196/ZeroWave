@@ -95,6 +95,11 @@ pub(super) fn read(
                         tracing::info!("映像を 0x{:04x} に切り替えた", stream.id);
                     }
                 }
+                Ask::Program(service) => {
+                    engine.want(service);
+                    shared.unreadable.store(false, Ordering::Relaxed);
+                    tracing::info!("番組 {service} に切り替えた");
+                }
                 Ask::DualMono(mode) => {
                     engine.set_dual_mono(mode);
                     tracing::info!("デュアルモノを {} に切り替えた", mode.name());

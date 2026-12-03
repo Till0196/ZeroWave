@@ -393,7 +393,7 @@ impl Stage {
         let chosen = if unknowable {
             None
         } else {
-            started.pick.from(&started.channels).cloned()
+            started.pick.from(&started.channels)
         };
         let Some(live) = self.live.as_mut() else {
             return;

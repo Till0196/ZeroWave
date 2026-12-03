@@ -559,6 +559,10 @@ impl Stage {
                         .iter()
                         .find(|channel| channel.key == Some(watching))
                 })
+        };
+        let elsewhere = || {
+            super::only_stream_of(&live.channels, key)
+                .or_else(same_stream)
                 .cloned()
                 .map(|mut channel| {
                     channel.key = Some(key);
@@ -568,7 +572,7 @@ impl Stage {
                     channel
                 })
         };
-        let Some(channel) = listed.or_else(same_stream) else {
+        let Some(channel) = listed.or_else(elsewhere) else {
             let said = format!(
                 "現在のソースでは該当チャンネルに選局できません。\nSID {}・NID {}",
                 super::id_text(key.service),
@@ -792,6 +796,16 @@ impl Stage {
             seg,
             way
         );
+        // 同じ TS の中なので選局し直さない（チューナーの選局で数秒かかる）。
+        if !self.player.is_recording() && self.player.switch_live_program(seg) {
+            self.asked_key = Some(to);
+            let name = self
+                .service(to)
+                .map(|service| service.name.clone())
+                .unwrap_or_else(|| format!("サービス {}", super::id_text(seg)));
+            self.switched_within(to, name);
+            return;
+        }
         self.tune(to);
     }
 
