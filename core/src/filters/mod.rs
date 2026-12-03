@@ -112,10 +112,13 @@ pub struct Unit<'a> {
     pub data: &'a [u8],
 }
 
+/// 部分受信の PMT の PID（ARIB TR-B14）。番組の中で部分受信を見分けられるのはこれだけ。
+pub const PARTIAL_MAPS: std::ops::RangeInclusive<u16> = 0x1FC8..=0x1FCF;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub number: u16,
-    /// ARIB pins a one-segment PMT to 0x1FC8..=0x1FCF, the only thing that tells it apart.
+    /// 部分受信の PMT は [`PARTIAL_MAPS`] に置かれる。
     pub map: u16,
     pub streams: Vec<Stream>,
     pub pcr: u16,
@@ -130,7 +133,7 @@ pub struct Program {
 
 impl Program {
     pub fn one_seg(&self) -> bool {
-        (0x1FC8..=0x1FCF).contains(&self.map)
+        PARTIAL_MAPS.contains(&self.map)
     }
 
     pub fn carries(&self, id: u16, kind: Kind) -> bool {
