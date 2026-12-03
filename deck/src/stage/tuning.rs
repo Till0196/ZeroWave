@@ -724,11 +724,13 @@ impl Stage {
         }
     }
 
-    /// ワンセグへ切り替える（`playback.oneseg`）。PAT にワンセグ（PMT 0x1FC8〜0x1FCF）があるときだけ、
-    /// 同じ局では一度だけ。
+    /// ワンセグへ切り替える（`playback.oneseg`）。TS にワンセグ（PMT 0x1FC8〜0x1FCF）があるときだけ、
+    /// 同じ局では一度だけ。TS にワンセグしか載っていないときは、映像・音声を読めないときと同じに扱う。
     pub(super) fn watch_oneseg(&mut self) {
         let way = self.choices.knobs.oneseg;
-        let Some(watching) = self.player.tables().watching else {
+        // 選んだ番組が TS に無ければ `watching` は空なので、選局を求めた局から。
+        let asked = (!self.player_mode).then_some(self.asked_key).flatten();
+        let Some(watching) = self.player.tables().watching.or(asked) else {
             return;
         };
         if self.player.unreadable() && self.said_unreadable != Some(watching) {
@@ -757,9 +759,20 @@ impl Stage {
         if seg == watching.service {
             return;
         }
+        let tables = self.player.tables();
+        let only_partial = tables.listed.as_ref().is_some_and(|listed| {
+            !listed.is_empty()
+                && !listed.contains(&watching.service)
+                && listed.iter().all(|number| {
+                    tables
+                        .programs
+                        .iter()
+                        .any(|program| program.number == *number && program.one_seg())
+                })
+        });
         let wanted = match way {
             crate::choice::OneSeg::Always => true,
-            crate::choice::OneSeg::Fallback => self.player.unreadable(),
+            crate::choice::OneSeg::Fallback => self.player.unreadable() || only_partial,
             crate::choice::OneSeg::Never => false,
         };
         if !wanted || self.oneseg.is_some_and(|(from, _)| from == watching) {
