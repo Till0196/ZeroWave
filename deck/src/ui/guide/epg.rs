@@ -486,17 +486,17 @@ fn search_field(ui: &mut Ui, row: Rect) -> Option<String> {
         pos2(field.right() - 22.0, field.top()),
         vec2(22.0, field.height()),
     );
+    let font = crate::ui::text::font::guide(epg::BAR_SIZE);
+    let margin = egui::Margin {
+        right: 24,
+        ..crate::ui::text_margin(ui, &font, field.height(), 4)
+    };
     let response = ui.put(
         field,
         egui::TextEdit::singleline(&mut text)
             .hint_text("番組検索")
-            .margin(egui::Margin {
-                left: 4,
-                right: 24,
-                top: 2,
-                bottom: 2,
-            })
-            .font(crate::ui::text::font::guide(epg::BAR_SIZE)),
+            .margin(margin)
+            .font(font),
     );
     if !text.is_empty() {
         let pressed = ui.interact(clear, id.with("消す"), Sense::click());

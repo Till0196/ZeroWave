@@ -690,9 +690,8 @@ pub(super) fn list(
             .ctx()
             .data(|data| data.get_temp(buffer_id))
             .unwrap_or_default();
-        let mut inner = form
-            .ui
-            .new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(8.0, 3.0))));
+        let slot = crate::ui::text_slot(form.ui, &font, r, 8.0);
+        let mut inner = form.ui.new_child(egui::UiBuilder::new().max_rect(slot));
         let response = inner.add(
             egui::TextEdit::singleline(&mut buffer)
                 .id(input_id)
@@ -864,9 +863,8 @@ pub(super) fn map(
                     Stroke::new(1.0, if wrong { look.error } else { look.select_edge }),
                     egui::StrokeKind::Inside,
                 );
-                let mut inner = form
-                    .ui
-                    .new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(6.0, 3.0))));
+                let slot = crate::ui::text_slot(form.ui, &mono_font, rect, 6.0);
+                let mut inner = form.ui.new_child(egui::UiBuilder::new().max_rect(slot));
                 let response = inner.add(
                     egui::TextEdit::singleline(text)
                         .id(id)

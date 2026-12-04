@@ -321,6 +321,36 @@ pub fn seat_em(galley: &egui::Galley, em_top: f32, em: f32) -> f32 {
     em_top + em * IDEOGRAPHIC_ASCENT - baseline
 }
 
+/// 高さ `height` の箱で字面を真ん中にするには、行を箱の上からどれだけ下げるか。
+/// egui の既定のテーマは TextEdit の行を上に寄せる（上の余白のすぐ下）。
+fn em_inset(ui: &egui::Ui, font: &egui::FontId, height: f32) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap("漢".to_owned(), font.clone(), egui::Color32::WHITE);
+    seat_em(&galley, (height - font.size) / 2.0, font.size)
+}
+
+/// 枠なしの TextEdit を置く場所。字面が `field` の上下の真ん中に来るよう、上の端を下げる。
+pub fn text_slot(ui: &egui::Ui, font: &egui::FontId, field: egui::Rect, pad_x: f32) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(
+            field.left() + pad_x,
+            field.top() + em_inset(ui, font, field.height()),
+        ),
+        egui::pos2(field.right() - pad_x, field.bottom()),
+    )
+}
+
+/// 枠ありの TextEdit の余白。字面が高さ `height` の真ん中に来るよう、上の余白で下げる。
+pub fn text_margin(ui: &egui::Ui, font: &egui::FontId, height: f32, x: i8) -> egui::Margin {
+    egui::Margin {
+        left: x,
+        right: x,
+        top: em_inset(ui, font, height).round() as i8,
+        bottom: 0,
+    }
+}
+
 const ALPHA_MOST: usize = 512;
 
 /// テクスチャの番号は egui のコンテキストの中でしか通じないので、キャッシュもコンテキストごとに持つ。

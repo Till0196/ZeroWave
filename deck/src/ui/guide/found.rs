@@ -271,9 +271,12 @@ fn top_bar(
         pos2(field.right() - 16.0, field.center().y),
         vec2(22.0, 22.0),
     );
-    let text_rect = Rect::from_min_max(
-        pos2(field.left() + 12.0, field.top() + 3.0),
-        pos2(clear.left() - 4.0, field.bottom() - 3.0),
+    let font = font(epg::FOUND_SIZE);
+    let text_rect = crate::ui::text_slot(
+        ui,
+        &font,
+        Rect::from_x_y_ranges(field.left() + 12.0..=clear.left() - 4.0, field.y_range()),
+        0.0,
     );
     let response = ui.put(
         text_rect,
@@ -281,7 +284,7 @@ fn top_bar(
             .hint_text("番組名や説明の語を入れて Enter")
             .frame(egui::Frame::NONE)
             .text_color(skin.title)
-            .font(font(epg::FOUND_SIZE)),
+            .font(font),
     );
     if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
         let query = state.typed.trim().to_owned();

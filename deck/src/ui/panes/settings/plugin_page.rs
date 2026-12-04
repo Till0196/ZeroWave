@@ -375,16 +375,16 @@ fn input(
     } else {
         value.to_owned()
     };
-    let mut inner = form
-        .ui
-        .new_child(egui::UiBuilder::new().max_rect(frame.shrink2(vec2(8.0, 5.0))));
+    let font = FontId::proportional(skin::TEXT_SIZE);
+    let slot = crate::ui::text_slot(form.ui, &font, frame, 8.0);
+    let mut inner = form.ui.new_child(egui::UiBuilder::new().max_rect(slot));
     let response = inner.add(
         egui::TextEdit::singleline(&mut buffer)
             .id(edit_id)
             .frame(egui::Frame::NONE)
             .hint_text(hint)
             .desired_width(f32::INFINITY)
-            .font(FontId::proportional(skin::TEXT_SIZE))
+            .font(font)
             .text_color(look.text),
     );
     if response.has_focus() {
