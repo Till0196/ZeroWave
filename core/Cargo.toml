@@ -62,7 +62,7 @@ ring = { version = "0.17", optional = true }
 url = { version = "2", optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 png = "0.18"
-wgpu = { version = "30", default-features = false, features = [
+wgpu = { version = "31", default-features = false, features = [
     "wgsl",
     "vulkan",
     "metal",
