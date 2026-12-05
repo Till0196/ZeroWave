@@ -650,14 +650,14 @@ impl Form<'_, '_> {
             Stroke::new(1.0, look.select_edge),
             egui::StrokeKind::Inside,
         );
-        let mut inner = self
-            .ui
-            .new_child(egui::UiBuilder::new().max_rect(frame.shrink2(pad)));
+        let font = FontId::proportional(skin::TEXT_SIZE);
+        let slot = crate::ui::text_slot(self.ui, &font, frame, pad.x);
+        let mut inner = self.ui.new_child(egui::UiBuilder::new().max_rect(slot));
         let mut edit = egui::TextEdit::singleline(value)
             .frame(egui::Frame::NONE)
             .hint_text(hint)
             .desired_width(f32::INFINITY)
-            .font(FontId::proportional(skin::TEXT_SIZE))
+            .font(font)
             .text_color(look.text);
         if let Some(id) = id {
             edit = edit.id(id);

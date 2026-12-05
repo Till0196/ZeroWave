@@ -256,11 +256,15 @@ pub(super) fn list(
                 .painter()
                 .rect_filled(line.shrink(1.0), 3.0, look.chosen_fill);
             let id = form.ui.scope_id().with(("plugin.list.edit", key));
+            let field = line.shrink2(vec2(4.0, 2.0));
+            let font = FontId::proportional(skin::TEXT_SIZE);
+            let margin = crate::ui::text_margin(form.ui, &font, field.height(), 4);
             let response = form.ui.put(
-                line.shrink2(vec2(4.0, 2.0)),
+                field,
                 egui::TextEdit::singleline(&mut inline.text)
                     .id(id)
-                    .font(FontId::proportional(skin::TEXT_SIZE))
+                    .margin(margin)
+                    .font(font)
                     .text_color(look.text),
             );
             if inline.focus {

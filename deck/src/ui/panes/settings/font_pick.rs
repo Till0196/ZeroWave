@@ -342,9 +342,15 @@ fn head_row(root: &mut Ui, head: Rect, pick: &mut Pick, tones: &Tones) -> bool {
         [glass + vec2(3.3, 3.3), glass + vec2(6.5, 6.5)],
         Stroke::new(1.5, tones.t3),
     );
-    let field = Rect::from_min_max(
-        pos2(search.left() + 28.0, search.top() + 6.0),
-        pos2(search.right() - 8.0, search.bottom() - 4.0),
+    let font = FontId::proportional(12.0);
+    let field = crate::ui::text_slot(
+        root,
+        &font,
+        Rect::from_x_y_ranges(
+            search.left() + 28.0..=search.right() - 8.0,
+            search.y_range(),
+        ),
+        0.0,
     );
     let id = root.scope_id().with("font-pick-search");
     let mut inner = root.new_child(egui::UiBuilder::new().max_rect(field));
@@ -354,7 +360,7 @@ fn head_row(root: &mut Ui, head: Rect, pick: &mut Pick, tones: &Tones) -> bool {
             .frame(egui::Frame::NONE)
             .hint_text("名前で絞り込む（日本語名・英語名）")
             .desired_width(f32::INFINITY)
-            .font(FontId::proportional(12.0))
+            .font(font)
             .text_color(tones.t1),
     );
     if !pick.focused {

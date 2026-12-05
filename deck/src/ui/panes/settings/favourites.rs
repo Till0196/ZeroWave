@@ -377,10 +377,14 @@ fn rows(ui: &mut egui::Ui, look: &Look, list: Rect, draft: &mut Draft) {
                         pos2(line.right() - 10.0, line.bottom() - 3.0),
                     );
                     if let Some((_, typed)) = draft.renaming.as_mut() {
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        let margin = crate::ui::text_margin(ui, &font, field.height(), 4);
                         let edit = ui.put(
                             field,
                             egui::TextEdit::singleline(typed)
-                                .id_salt(("favourites.rename", path.clone())),
+                                .id_salt(("favourites.rename", path.clone()))
+                                .margin(margin)
+                                .font(font),
                         );
                         edit.request_focus();
                         let (enter, escape) = ui.input(|input| {
