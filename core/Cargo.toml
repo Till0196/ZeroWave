@@ -134,7 +134,7 @@ libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 mediadecoder = { path = "../mediadecoder" }
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 
 # ネットワーク通信のテストの認証局。ring は C を含むので、C のツールチェーンを用意しない Android では入れない
 # （Android では `net` を使わない）。
