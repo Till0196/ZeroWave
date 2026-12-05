@@ -1,7 +1,7 @@
 // Copyright 2026 Till0196
 // SPDX-License-Identifier: Apache-2.0
 
-//! ネットワーク通信。HTTP は reqwest を小さな tokio で動かし、同期で読める形で渡す。TLS は rustls（ring）で、
+//! ネットワーク通信。HTTP は reqwest を小さな tokio で動かし、同期で読める形で渡す。TLS は rustls（aws-lc）で、
 //! 証明書は OS のストアと同梱のルート（webpki-roots）で確かめる。
 
 pub mod address;

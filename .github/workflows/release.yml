@@ -80,6 +80,11 @@ jobs:
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/zig-x86_64-linux-$ZIG_VERSION" >> "$GITHUB_PATH"
 
+      # aws-lc は x86 の Windows で nasm を使う（x86_64 は組み立て済みの物がある）。
+      - name: Install nasm
+        if: matrix.target == 'i686-pc-windows-gnullvm'
+        run: sudo apt-get install -y nasm
+
       - name: Restore cargo-zigbuild
         id: zigbuild
         if: matrix.zigbuild

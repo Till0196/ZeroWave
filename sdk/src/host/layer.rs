@@ -514,8 +514,8 @@ pub(crate) fn link_wasi(linker: &mut Linker<HostState>) -> wasmtime::Result<()> 
             else {
                 return EFAULT;
             };
-            use ring::rand::SecureRandom;
-            if ring::rand::SystemRandom::new().fill(slot).is_err() {
+            use aws_lc_rs::rand::SecureRandom;
+            if aws_lc_rs::rand::SystemRandom::new().fill(slot).is_err() {
                 return EIO;
             }
             0
