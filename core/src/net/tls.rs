@@ -58,7 +58,7 @@ fn build(extra: &[Vec<u8>], sha1: bool) -> Arc<rustls::ClientConfig> {
 fn provider(sha1: bool) -> Arc<CryptoProvider> {
     static PROVIDER: [OnceLock<Arc<CryptoProvider>>; 2] = [OnceLock::new(), OnceLock::new()];
     Arc::clone(PROVIDER[usize::from(sha1)].get_or_init(|| {
-        let mut provider = rustls::crypto::ring::default_provider();
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
         if sha1 {
             let mut all = provider.signature_verification_algorithms.all.to_vec();
             all.push(&RSA_SHA1);
@@ -257,8 +257,8 @@ impl rustls::pki_types::SignatureVerificationAlgorithm for RsaSha1 {
         message: &[u8],
         signature: &[u8],
     ) -> Result<(), rustls::pki_types::InvalidSignature> {
-        ring::signature::UnparsedPublicKey::new(
-            &ring::signature::RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY,
+        aws_lc_rs::signature::UnparsedPublicKey::new(
+            &aws_lc_rs::signature::RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY,
             public_key,
         )
         .verify(message, signature)

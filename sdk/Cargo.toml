@@ -25,7 +25,7 @@ host = [
     "dep:bytemuck",
     "dep:parlance",
     "dep:windows",
-    "dep:ring",
+    "dep:aws-lc-rs",
 ]
 
 [dependencies]
@@ -44,7 +44,7 @@ coax = { workspace = true, optional = true }
 skrifa = { version = "0.50", optional = true }
 memmap2 = { version = "0.9", optional = true }
 # 乱数（`crypto.getRandomValues`）。
-ring = { version = "0.17", optional = true }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }
 
 # `zw_sock_v1` の名前付きパイプ（ホスト側だけ）。windows クレートはほかの OS ではビルドできない。
 [target.'cfg(windows)'.dependencies]
