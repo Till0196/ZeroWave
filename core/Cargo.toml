@@ -62,7 +62,7 @@ ring = { version = "0.17", optional = true }
 url = { version = "2", optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 png = "0.18"
-wgpu = { version = "30", default-features = false, features = [
+wgpu = { version = "31", default-features = false, features = [
     "wgsl",
     "vulkan",
     "metal",
@@ -134,7 +134,7 @@ libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 mediadecoder = { path = "../mediadecoder" }
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 
 # ネットワーク通信のテストの認証局。ring は C を含むので、C のツールチェーンを用意しない Android では入れない
 # （Android では `net` を使わない）。
