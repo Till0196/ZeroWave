@@ -72,7 +72,7 @@ memmap2 = "0.9"
 crc32fast = "1.5"
 adler2 = "2"
 # std と parking_lot は egui-wgpu の既定を外したぶん。
-wgpu = { version = "30", default-features = false, features = [
+wgpu = { version = "31", default-features = false, features = [
     "std",
     "parking_lot",
     "wgsl",
@@ -121,7 +121,7 @@ x11rb = { version = "0.14", features = ["resource_manager"] }
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 # Vulkan の無い環境で wgpu が GL ES 3 を選べるように。
-wgpu = { version = "30", default-features = false, features = ["gles"] }
+wgpu = { version = "31", default-features = false, features = ["gles"] }
 
 # Linux は GTK か portal が要るので入れず、zenity を呼ぶ。
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
