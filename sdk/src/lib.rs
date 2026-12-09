@@ -19,3 +19,6 @@ pub mod video;
 
 #[cfg(feature = "host")]
 pub mod host;
+
+#[cfg(feature = "naga")]
+pub use naga;
