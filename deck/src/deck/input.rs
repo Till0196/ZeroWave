@@ -36,7 +36,7 @@ impl Deck {
             self.wheel(ctx, strip_rect);
         }
         let keys_taken = self.keys_taken();
-        let takes = |group: &str| keys_taken.iter().any(|g| g == group);
+        let takes = |group: &str| keys_taken.takes(group);
         for (key, modifiers, repeat, pressed) in events {
             if !pressed {
                 if let Some(at) = self.held_keys.iter().position(|(held, _)| *held == key) {
@@ -217,17 +217,19 @@ impl Deck {
         ui::panes::databroadcast::tap(&self.to_broadcast, key);
     }
 
-    /// データ放送の文書が使うと宣言しているキーの組（`used-key-list`）。
-    fn keys_taken(&self) -> Vec<String> {
+    fn keys_taken(&self) -> KeysTaken {
         if !self.broadcast_on {
-            return Vec::new();
+            return KeysTaken::default();
         }
         self.shown_broadcast
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .filter(|shown| !shown.invisible || self.one_seg_popup)
-            .map(|shown| shown.keys.clone())
+            .filter(|shown| !shown.invisible || shown.c_profile)
+            .map(|shown| KeysTaken {
+                groups: shown.keys.clone(),
+                c_profile: shown.c_profile,
+            })
             .unwrap_or_default()
     }
 
@@ -294,20 +296,12 @@ impl Deck {
     pub fn remote(&mut self, pressed: ui::panes::remote::Pressed, window: &Arc<Window>) {
         use ui::panes::remote::Pressed;
         let keys_taken = self.keys_taken();
-        let takes = |group: &str| keys_taken.iter().any(|g| g == group);
-        let numeric = takes("numeric-tuning");
         let seekable = self.scene.progress.is_some();
         let act = match pressed {
             Pressed::Band(_) => return,
             Pressed::Number { band, number } => {
-                if numeric {
-                    // 文書へは 0〜9。10 は 0、11 と 12 は文書に無い。
-                    let digit = match number {
-                        10 => 0,
-                        11 | 12 => return,
-                        n => n,
-                    };
-                    self.tap(zwsdk::layer::Key::Digit(digit));
+                if keys_taken.takes_number(number) {
+                    self.tap(zwsdk::layer::Key::Digit(number));
                     return;
                 }
                 Act::TuneRemote { band, number }
@@ -411,5 +405,23 @@ impl Deck {
             self.show_bottom();
         }
         self.say(ToStage::Act(act));
+    }
+}
+
+/// データ放送の文書が使うと宣言しているキーの組（`used-key-list`）。
+#[derive(Default)]
+struct KeysTaken {
+    groups: Vec<String>,
+    c_profile: bool,
+}
+
+impl KeysTaken {
+    fn takes(&self, group: &str) -> bool {
+        self.groups.iter().any(|g| g == group)
+    }
+
+    /// C プロファイルの numeric-tuning は 0〜9 だけ（TR-B14 第三分冊 7.3）。
+    fn takes_number(&self, number: u8) -> bool {
+        self.takes("numeric-tuning") && (number <= 9 || !self.c_profile)
     }
 }
