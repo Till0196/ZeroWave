@@ -797,9 +797,11 @@ impl Shell {
         placed.maximized = maximized;
         if !maximized {
             let size = window.inner_size();
-            if size.width >= MIN_PLACED.0 && size.height >= MIN_PLACED.1 {
+            let passing = (f64::from(self.deck.passing()) * window.scale_factor()).round() as u32;
+            let height = size.height.saturating_sub(passing);
+            if size.width >= MIN_PLACED.0 && height >= MIN_PLACED.1 {
                 placed.w = size.width;
-                placed.h = size.height;
+                placed.h = height;
             }
             if let Ok(at) = window.outer_position() {
                 placed.x = at.x;
