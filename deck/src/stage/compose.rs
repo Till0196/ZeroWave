@@ -130,7 +130,8 @@ impl Stage {
         } else if self.player_mode && !self.player.is_recording() {
             scene::Backdrop::Waiting
         } else if self.player.between() || (!drew && self.player.blank()) {
-            if self.player.ever_drawn() {
+            // 選局したら ZeroWave の文字は出さない（受信のエラーが上に重なる）。
+            if self.player.ever_drawn() || self.asked_key.is_some() {
                 scene::Backdrop::Black
             } else {
                 scene::Backdrop::Waiting
