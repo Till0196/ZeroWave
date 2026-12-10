@@ -470,6 +470,9 @@ pub struct Event {
     pub id: String,
     #[serde(default)]
     pub value: String,
+    /// [`Inline::Input`] を Enter で確定した。ほかへフォーカスを移して確定したときは偽。
+    #[serde(default)]
+    pub entered: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

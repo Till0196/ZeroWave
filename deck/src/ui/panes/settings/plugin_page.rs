@@ -196,6 +196,7 @@ fn toggle(
     clicked.then(|| Event {
         id: id.to_owned(),
         value: (!on).to_string(),
+        ..Event::default()
     })
 }
 
@@ -280,6 +281,7 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                 (now != *value).then(|| Event {
                     id: id.clone(),
                     value: now,
+                    ..Event::default()
                 })
             }
             Inline::Input {
@@ -320,6 +322,7 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                 button_at(form, scope, rect, button).then(|| Event {
                     id: button.id.clone(),
                     value: String::new(),
+                    ..Event::default()
                 })
             }
         };
@@ -396,10 +399,12 @@ fn input(
     }
     if response.lost_focus() {
         ctx.data_mut(|data| data.remove::<String>(buffer_id));
-        if buffer != value {
+        let entered = inner.input(|input| input.key_pressed(egui::Key::Enter));
+        if entered || buffer != value {
             return Some(Event {
                 id: id.to_owned(),
                 value: buffer,
+                entered,
             });
         }
     }
@@ -473,6 +478,7 @@ fn chips_at(
                 } else {
                     chip.id.clone()
                 },
+                ..Event::default()
             });
         }
         if removable {
@@ -542,6 +548,7 @@ fn buttons_at(
             picked = Some(Event {
                 id: button.id.clone(),
                 value: String::new(),
+                ..Event::default()
             });
         }
         x = rect.right() + 6.0;
@@ -709,6 +716,7 @@ fn table(
             picked = Some(Event {
                 id: id.to_owned(),
                 value: row.id.clone(),
+                ..Event::default()
             });
         }
         let dim = |colour: Color32| {
@@ -842,6 +850,7 @@ fn table(
                     clicked.then(|| Event {
                         id: id.clone(),
                         value: (!*on).to_string(),
+                        ..Event::default()
                     })
                 }
                 Cell::Choice { id, options, value } => {
@@ -866,6 +875,7 @@ fn table(
                     (now != *value).then(|| Event {
                         id: id.clone(),
                         value: now,
+                        ..Event::default()
                     })
                 }
                 Cell::Buttons { buttons } => {
@@ -1074,6 +1084,7 @@ pub fn show_window(
                 said = Some(Event {
                     id: String::from("tab"),
                     value: tab.clone(),
+                    ..Event::default()
                 });
             }
             x = rect.right() + 4.0;
@@ -1281,4 +1292,82 @@ pub fn show_panel(
     let reply = host.event(stem, panel, &event, guide);
     root.ctx().request_repaint();
     Some(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIELD: Rect = Rect {
+        min: pos2(20.0, 20.0),
+        max: pos2(220.0, 48.0),
+    };
+
+    fn click(at: egui::Pos2) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    fn enter() -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    }
+
+    /// 「前」の入った欄にフレームごとの操作を与えて、届いたイベントの中身と `entered`。
+    fn said(frames: Vec<Vec<egui::Event>>) -> Vec<(String, bool)> {
+        let context = egui::Context::default();
+        let look = crate::ui::theme::settings::skin(crate::ui::theme::Mode::Dark);
+        let mut said = Vec::new();
+        for events in std::iter::once(Vec::new())
+            .chain(frames)
+            .chain([Vec::new()])
+        {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+                events,
+                ..egui::RawInput::default()
+            };
+            let _ = context.run_ui(input, |ui| {
+                let mut at = 0.0;
+                let mut form = Form::new(ui, &look, FIELD, &mut at);
+                if let Some(event) = super::input(&mut form, "page", "say", "前", "", FIELD) {
+                    said.push((event.value, event.entered));
+                }
+            });
+        }
+        said
+    }
+
+    #[test]
+    fn enter_is_told_apart_from_leaving_the_field() {
+        let field = || click(FIELD.center());
+        let typed = || vec![egui::Event::Text(String::from("後"))];
+        let away = || click(pos2(300.0, 200.0));
+        let entered = said(vec![field(), typed(), enter()]);
+        assert!(
+            matches!(&entered[..], [(value, true)] if value.contains('後')),
+            "{entered:?}"
+        );
+        let left = said(vec![field(), typed(), away()]);
+        assert!(
+            matches!(&left[..], [(value, false)] if value.contains('後')),
+            "{left:?}"
+        );
+        assert_eq!(
+            said(vec![field(), enter()]),
+            [(String::from("前"), true)],
+            "変えていなくても Enter は届く"
+        );
+        assert!(said(vec![field(), away()]).is_empty());
+    }
 }
