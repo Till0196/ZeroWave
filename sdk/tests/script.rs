@@ -360,6 +360,7 @@ fn a_script_fills_a_panel() {
     let event = Event {
         id: String::from("go"),
         value: String::new(),
+        ..Event::default()
     };
     assert!(ui.event("now", &ctx, &event).expect("返事").close);
     assert_eq!(text(&mut ui), "now ニュース 1");

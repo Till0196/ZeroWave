@@ -163,6 +163,8 @@ export interface Page {
 export interface Event {
   id: string;
   value?: string;
+  /** 入力欄（`input`）を Enter で確定した。ほかへフォーカスを移して確定したときは偽。 */
+  entered?: boolean;
 }
 
 export interface PickFile {

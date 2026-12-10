@@ -79,6 +79,8 @@ stream のプラグインはマニフェストの `order` の小さい順に通�
   待っている間は呼び出しの時間の制限に数えず、選局やレイヤーの停止で打ち切られます。
 - `ui`：メニュー・ページ・通知を足します。
   プラグインはウィジェットの並びを返し、レンダリングは本体が行います（Rust は `zwsdk::plug::Ui` と `zwsdk::export_ui!`、TypeScript は `ui()` と `notice()`）。
+  入力欄（`Inline::Input`）のイベントは、フォーカスが外れて中身が変わっていたときと、Enter を押したときに届きます。
+  Enter で確定したときは `entered` が真になります。
   下のパネル（パネルウィンドウのタブ）はマニフェストの `ui.panels` で宣言し、`page` と `event` がパネルの識別子で呼ばれます。
   TypeScript では package.json の `zerowave.hooks` に `"ui"` を、`zerowave.ui` に `{"panels":[{"id":"now","title":"番組"}]}` のように書きます。
   ui hook はレイヤーとは別のインスタンスで動くので、レイヤーと共有するデータは設定に置きます。

@@ -369,6 +369,7 @@ impl Host {
                 &Event {
                     id: String::from("files"),
                     value: said,
+                    ..Event::default()
                 },
                 guide,
             );
@@ -411,6 +412,7 @@ impl Host {
                 &Event {
                     id,
                     value: path.to_string_lossy().into_owned(),
+                    ..Event::default()
                 },
                 guide,
             );

@@ -323,6 +323,7 @@ pub(super) fn segments(
             said = Some(Event {
                 id: id.to_owned(),
                 value: option.clone(),
+                ..Event::default()
             });
         }
     }
