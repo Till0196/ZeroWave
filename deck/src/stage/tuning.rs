@@ -345,10 +345,16 @@ impl Stage {
 
     fn start_recording_guide(&mut self, on: bool) {
         self.recording_guide = on;
-        let _ = self.guide_to.send(ToGuide::Recording(on));
+        self.guide_generation += 1;
+        let _ = self.guide_to.send(ToGuide::Recording {
+            on,
+            generation: self.guide_generation,
+        });
         // 新しい番組表が届くまで前の物を見せない（全局の局が一瞬並ぶ）。
         if on {
-            self.guide = Arc::new(zwcore::guide::Guide::new());
+            let mut empty = zwcore::guide::Guide::recorded();
+            empty.set_generation(self.guide_generation);
+            self.guide = Arc::new(empty);
             self.guide_version += 1;
             self.listed_mark = None;
             self.panes.say(ToPanes::Guide(Arc::clone(&self.guide)));
@@ -371,6 +377,7 @@ impl Stage {
         if !self.mini {
             return;
         }
+        // 録画の時刻がまだ分からなければ空の一覧（前の放送の一覧を残さない）。
         let now = self.guide.now_or_machine();
         let from = now - now.rem_euclid(3600) + i64::from(self.mini_shift) * 3600;
         let hours = self.mini_rows;
@@ -405,6 +412,7 @@ impl Stage {
             watching,
             jump: None,
             search: None,
+            generation: self.guide.generation(),
         });
     }
 
@@ -435,7 +443,13 @@ impl Stage {
     }
 
     pub(super) fn take_merged(&mut self) {
-        let Some(guide) = self.guide_back.try_iter().last() else {
+        // 録画と放送を切り替える前に送られた物は捨てる（録画中に今の番組が出る）。
+        let Some(guide) = self
+            .guide_back
+            .try_iter()
+            .filter(|guide| guide.generation() == self.guide_generation)
+            .last()
+        else {
             return;
         };
         self.guide = guide;
@@ -509,7 +523,6 @@ impl Stage {
                 self.switched_within(key, name);
                 let _ = self.broadcast.try_send(ToBroadcast::Sought);
                 self.told_clock = None;
-                let _ = self.guide_to.send(ToGuide::Clock(None));
             }
             return;
         }

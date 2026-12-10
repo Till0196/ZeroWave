@@ -228,13 +228,16 @@ pub enum ToGuide {
     Receivable(Option<Arc<BTreeSet<Key>>>),
     List(Ask),
     Prefs(Prefs),
+    /// 録画の再生中は、再生している所の時刻。
     Clock(Option<Moment>),
-    /// 録画の一時停止で時計を止める・動かす。
-    Hold(bool),
     Search(Option<Asked>),
     Logos(std::collections::BTreeMap<Key, LogoOf>),
     /// 録画の再生に入る・出る。再生中は録画に含まれる情報だけで組み立て、ファイルは読み書きしない。
-    Recording(bool),
+    /// 送る番組表と一覧には `generation` を付ける。
+    Recording {
+        on: bool,
+        generation: u64,
+    },
     /// 番組表をファイルに保存するか（設定の `guide.cache`）。
     Keep(bool),
 }
@@ -249,10 +252,9 @@ impl std::fmt::Debug for ToGuide {
             }
             Self::List(ask) => write!(out, "List({ask:?})"),
             Self::Clock(moment) => write!(out, "Clock({moment:?})"),
-            Self::Hold(on) => write!(out, "Hold({on})"),
             Self::Search(query) => write!(out, "Search({query:?})"),
             Self::Logos(map) => write!(out, "Logos({})", map.len()),
-            Self::Recording(on) => write!(out, "Recording({on})"),
+            Self::Recording { on, generation } => write!(out, "Recording({on}, {generation})"),
             Self::Keep(on) => write!(out, "Keep({on})"),
             Self::Prefs(prefs) => write!(
                 out,
@@ -317,6 +319,7 @@ pub fn keeping(
     let mut found: Option<Arc<Search>> = None;
     let mut logo_map: std::collections::BTreeMap<Key, LogoOf> = std::collections::BTreeMap::new();
     let mut recording: Option<Guide> = None;
+    let mut generation = 0;
     let blank = Store::open(None, true);
     let mut saved = Instant::now();
     let mut forgot = Instant::now();
@@ -388,9 +391,13 @@ pub fn keeping(
                     }
                     fresh = true;
                 }
-                ToGuide::Recording(on) => {
+                ToGuide::Recording {
+                    on,
+                    generation: now,
+                } => {
+                    generation = now;
                     recording = on.then(|| {
-                        let mut recorded = Guide::new();
+                        let mut recorded = Guide::recorded();
                         recorded.lend_logos(&master);
                         recorded
                     });
@@ -423,9 +430,6 @@ pub fn keeping(
                     if jumped {
                         fresh = true;
                     }
-                }
-                ToGuide::Hold(on) => {
-                    fresh |= recording.as_mut().unwrap_or(&mut master).hold(on);
                 }
                 ToGuide::Search(asked) => query = Some(asked),
                 ToGuide::Logos(map) => {
@@ -468,6 +472,7 @@ pub fn keeping(
             active.fill_logos(&logo_map);
             let mut shown = active.clone();
             shown.apply_prefs(&prefs);
+            shown.set_generation(generation);
             if merged.send(Arc::new(shown)).is_err() {
                 if let Some(store) = store.as_mut() {
                     store.save(&mut master, kept_from);
@@ -518,6 +523,7 @@ pub fn keeping(
             None => (master.clone(), store.as_ref().unwrap_or(&blank)),
         };
         shown.apply_prefs(&prefs);
+        shown.set_generation(generation);
         let mut listing = listing(&mut shown, kept, kept_from, ask, receivable.as_deref());
         listing.search = found.clone();
         if listed.send(Box::new(listing)).is_err() {
@@ -638,12 +644,13 @@ fn listing(
         channels: channels_of(guide, guide, ask.band, from, ask.hours, only, ask.watching),
         from,
         hours: ask.hours,
-        now: Some(now),
+        now: guide.shown_now(),
         band: ask.band,
         bands: bands_of(guide, ask.band, only),
         watching: ask.watching,
         jump: None,
         search: None,
+        generation: guide.generation(),
     }
 }
 
@@ -784,6 +791,53 @@ mod tests {
             programmes,
             ..Channel::default()
         }
+    }
+
+    #[test]
+    fn a_recording_guide_reaches_the_listing() {
+        let (to, asked) = std::sync::mpsc::channel();
+        let (merged, merged_back) = std::sync::mpsc::channel();
+        let (listed, listed_back) = std::sync::mpsc::channel();
+        let keeper = std::thread::spawn(move || keeping(&asked, &merged, &listed, None, false));
+        let start = 1_767_175_200;
+        let mut heard = Guide::new();
+        heard.tell_service(crate::guide::Service {
+            network: 4,
+            service: 101,
+            name: "局".to_owned(),
+            kind: 0x01,
+            ..crate::guide::Service::default()
+        });
+        heard.tell(programme(101, 7, start, "録画の番組"));
+        to.send(ToGuide::Recording {
+            on: true,
+            generation: 1,
+        })
+        .unwrap();
+        to.send(ToGuide::Heard(Box::new(heard))).unwrap();
+        to.send(ToGuide::Clock(Some(start + 60))).unwrap();
+        to.send(ToGuide::List(Ask {
+            band: Band::of(4),
+            from: None,
+            hours: 3,
+            watching: None,
+        }))
+        .unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        let guide = merged_back.recv_timeout(wait).unwrap();
+        assert_eq!(guide.generation(), 1);
+        assert_eq!(guide.now(), Some(start + 60));
+        let listing = listed_back.recv_timeout(wait).unwrap();
+        assert_eq!(listing.generation, 1);
+        let titles: Vec<&str> = listing
+            .channels
+            .iter()
+            .flat_map(|channel| &channel.programmes)
+            .map(|programme| programme.title.as_str())
+            .collect();
+        assert_eq!(titles, ["録画の番組"], "{:?}", listing.from);
+        drop(to);
+        keeper.join().unwrap();
     }
 
     #[cfg(feature = "epg-db")]

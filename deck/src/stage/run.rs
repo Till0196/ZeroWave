@@ -329,13 +329,12 @@ impl Stage {
         {
             self.told_broadcast = Some(broadcast);
         }
-        let hold = self.player.is_recording() && (self.player.paused() || self.player.buffering());
-        if self.told_hold != hold {
-            self.told_hold = hold;
-            let _ = self.guide_to.send(ToGuide::Hold(hold));
-        }
-        if self.told_paused != hold && self.broadcast.try_send(ToBroadcast::Paused(hold)).is_ok() {
-            self.told_paused = hold;
+        let paused =
+            self.player.is_recording() && (self.player.paused() || self.player.buffering());
+        if self.told_paused != paused
+            && self.broadcast.try_send(ToBroadcast::Paused(paused)).is_ok()
+        {
+            self.told_paused = paused;
         }
         if let Some(clock) = tables.clock
             && self.told_clock != Some(clock)

@@ -360,9 +360,7 @@ impl Stage {
             self.seeking = true;
             self.seek_settling = true;
             let _ = self.broadcast.try_send(ToBroadcast::Sought);
-            // 放送の時計は動かした先の TOT まで分からない。
             self.told_clock = None;
-            let _ = self.guide_to.send(ToGuide::Clock(None));
         }
     }
 }

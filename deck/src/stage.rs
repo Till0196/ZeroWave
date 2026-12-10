@@ -346,8 +346,6 @@ pub struct Stage {
     vsync: vsync::Vsync,
     told_broadcast: Option<zwsdk::layer::Broadcast>,
     told_clock: Option<zwcore::guide::Moment>,
-    /// 番組表のスレッドに番組表の時計を止めさせているか（録画の一時停止）。
-    told_hold: bool,
     /// レイヤーに録画の再生が止まっていると伝えたか（[`zwsdk::layer::Message::Paused`]）。
     told_paused: bool,
     told_scene: Option<SceneMark>,
@@ -462,6 +460,8 @@ pub struct Stage {
     menu_mark: Option<MenuMark>,
     receivable: Option<Arc<std::collections::BTreeSet<zwcore::guide::Key>>>,
     recording_guide: bool,
+    /// 録画と放送を切り替えるたびに進める（[`zwcore::guide::Guide::generation`]）。
+    guide_generation: u64,
     /// `general.no_sleep`。
     no_sleep: bool,
     awake: crate::awake::Awake,

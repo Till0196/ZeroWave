@@ -1531,13 +1531,10 @@ fn sdt_other_does_not_move_a_confirmed_transport() {
 }
 
 #[test]
-fn a_held_clock_stays_at_the_last_time_told() {
-    let mut guide = Guide::new();
+fn a_recorded_clock_stays_at_the_time_told() {
+    let mut guide = Guide::recorded();
+    assert_eq!(guide.shown_now(), None, "PC の時計に落ちない");
     guide.tell_time(1_788_870_600);
-    guide.hold(true);
     assert_eq!(guide.now(), Some(1_788_870_600));
-    guide.tell_time(1_788_870_700);
-    assert_eq!(guide.now(), Some(1_788_870_700));
-    guide.hold(false);
-    assert!(guide.now().is_some_and(|now| now - 1_788_870_700 <= 1));
+    assert!(Guide::new().shown_now().is_some());
 }

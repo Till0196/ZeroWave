@@ -377,7 +377,7 @@ impl Screen {
             self.settings_page.active = active;
         }
         if matches!(what, Which::Guide) {
-            self.jump = Some(self.guide.now_or_machine());
+            self.jump = self.guide.shown_now();
         }
         let mut title = what.title(self.band());
         let mut size = what.size();
