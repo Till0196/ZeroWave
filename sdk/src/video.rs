@@ -117,6 +117,8 @@ pub enum Event {
     Built {
         seconds: f64,
     },
+    /// `Building` で始めたビルドを、終わる前に捨てた（作り直す・インスタンスを捨てる前）。
+    Cancelled,
     Paused {
         at: At,
         ms: f64,

@@ -185,6 +185,7 @@ impl Hooks {
     }
 
     fn load(&mut self, loaded: Option<&crate::plugins::Loaded>) {
+        self.cancel_build();
         self.entries.clear();
         let Some(loaded) = loaded else {
             return;
@@ -279,15 +280,20 @@ impl Hooks {
         }
     }
 
-    fn rebuild(&mut self, ctx: &Ctx<'_>) {
-        self.program_seen = self.program.clone();
-        // 前にビルドさせていた物は捨てて止める（ビルドが並ばないように）。
+    pub(super) fn cancel_build(&mut self) {
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
         self.building = None;
         self.progress = None;
-        self.building_for.clear();
+        for name in std::mem::take(&mut self.building_for) {
+            self.tell(&name, None, &zv::Event::Cancelled);
+        }
+    }
+
+    fn rebuild(&mut self, ctx: &Ctx<'_>) {
+        self.program_seen = self.program.clone();
+        self.cancel_build();
         for stage in self.deinterlace.iter_mut().chain(&mut self.picture) {
             if let Some(marker) = stage.marker.take() {
                 marker.clear();
@@ -493,7 +499,7 @@ impl Hooks {
             Ok(done) => done,
             Err(std::sync::mpsc::TryRecvError::Empty) => return false,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.building = None;
+                self.cancel_build();
                 return false;
             }
         };
