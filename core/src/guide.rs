@@ -895,8 +895,10 @@ pub struct Guide {
     /// 見える画素が一つも無いロゴ（受け取ったときに調べる）。表示では無いものとして扱う。
     blank_logos: std::collections::BTreeSet<(u16, u8, u16)>,
     now: Option<(Moment, std::time::Instant)>,
-    /// 時計を止めている（録画の一時停止の間）。
-    held: bool,
+    /// 録画の番組表。時刻は伝えられたまま PC の時計では進まず、分からなくても PC の時計に落ちない。
+    recorded: bool,
+    /// どの録画・放送の切り替えの後に組み立てたか。切り替えの前に送られた物を受け手が見分ける。
+    generation: u64,
     /// 放送の時刻と UTC の差、秒。Mirakurun（UTC）の時刻をこれで合わせる。
     offset: i32,
     revision: u64,
@@ -937,7 +939,8 @@ impl Default for Guide {
             logos: BTreeMap::new(),
             blank_logos: std::collections::BTreeSet::new(),
             now: None,
-            held: false,
+            recorded: false,
+            generation: 0,
             offset: JST_OFFSET,
             revision: 0,
             sections: std::collections::HashMap::new(),
@@ -948,6 +951,13 @@ impl Default for Guide {
 impl Guide {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn recorded() -> Self {
+        Self {
+            recorded: true,
+            ..Self::default()
+        }
     }
 
     pub fn revision(&self) -> u64 {
@@ -973,7 +983,8 @@ impl Guide {
             logos: self.logos.clone(),
             blank_logos: self.blank_logos.clone(),
             now: self.now,
-            held: self.held,
+            recorded: self.recorded,
+            generation: self.generation,
             offset: self.offset,
             ..Self::default()
         }
@@ -1024,7 +1035,7 @@ impl Guide {
 
     pub fn now(&self) -> Option<Moment> {
         self.now.map(|(moment, heard)| {
-            if self.held {
+            if self.recorded {
                 moment
             } else {
                 moment + heard.elapsed().as_secs() as i64
@@ -1032,18 +1043,17 @@ impl Guide {
         })
     }
 
-    /// 時計を止める・動かす。止めている間に届いた時刻はそのまま止まった時刻になる。変えたら真。
-    pub fn hold(&mut self, held: bool) -> bool {
-        if self.held == held {
-            return false;
-        }
-        if held {
-            self.now = self.now().map(|moment| (moment, std::time::Instant::now()));
-        } else if let Some((_, heard)) = self.now.as_mut() {
-            *heard = std::time::Instant::now();
-        }
-        self.held = held;
-        true
+    /// 最後に伝えられた時刻（その後の経過を足さない）。
+    pub fn told(&self) -> Option<Moment> {
+        self.now.map(|(moment, _)| moment)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn set_generation(&mut self, generation: u64) {
+        self.generation = generation;
     }
 
     pub fn machine_now(&self) -> Moment {
@@ -1056,8 +1066,17 @@ impl Guide {
         since + i64::from(self.offset)
     }
 
+    /// 見せる今の時刻。放送は分からなければ PC の時計、録画は分からなければ無し。
+    pub fn shown_now(&self) -> Option<Moment> {
+        match self.now() {
+            None if !self.recorded => Some(self.machine_now()),
+            now => now,
+        }
+    }
+
+    /// 録画で時刻が分からなければ 0（どの番組にも当たらない）。
     pub fn now_or_machine(&self) -> Moment {
-        self.now().unwrap_or_else(|| self.machine_now())
+        self.shown_now().unwrap_or_default()
     }
 
     pub fn offset(&self) -> i32 {

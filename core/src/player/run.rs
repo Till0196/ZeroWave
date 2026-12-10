@@ -5,6 +5,7 @@
 
 use super::names::{describe, picture_names, say_pictures, say_sounds, sound_choices};
 use super::*;
+use crate::guide::Moment;
 
 /// What the flags asked for, handed over since it can only be acted on once the map arrives.
 #[derive(Debug, Clone, Copy, Default)]
@@ -64,6 +65,7 @@ pub(super) fn read(
     }
     let mut failed = Vec::new();
     let mut sent_guide: Option<u64> = None;
+    let mut aired = Aired::default();
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
@@ -106,12 +108,8 @@ pub(super) fn read(
                 }
                 // 容量一つのチャネルなので、詰まっていたら送らない。
                 Ask::Tables => {
-                    // 録画の一時停止の間は番組表の時計も止める（進めると後の番組が出る）。
-                    if !live {
-                        let paused = shared.with_clock(|clock| clock.is_paused());
-                        engine.guide_mut().hold(paused);
-                    }
-                    let _ = told.try_send(gather(engine));
+                    let aired = aired.now(shared.with_clock(|clock| clock.now()));
+                    let _ = told.try_send(gather(engine, live, aired));
                 }
                 Ask::Guide if engine.mixing() != crate::filters::packet::ts::Mixing::One => {}
                 Ask::Guide => {
@@ -212,7 +210,8 @@ pub(super) fn read(
         let mixed = engine.mixed_streams();
         engine.push(taken);
         if engine.mixed_streams() != mixed {
-            let _ = told.try_send(gather(engine));
+            let now = aired.now(shared.with_clock(|clock| clock.now()));
+            let _ = told.try_send(gather(engine, live, now));
         }
         // チャネルへ流す前に行う（でないと最初の run は音声のスレッドが捨てる）。
         tell_chosen(engine, shared, &mut told_sound);
@@ -238,6 +237,9 @@ pub(super) fn read(
             &shared.viewer_off,
         );
         held.release(shared, data);
+        if !live {
+            aired.hear(engine.guide(), newest_sound.load(Ordering::Relaxed));
+        }
         let onward = apart.elapsed().as_micros() as u64;
         spent.onward.fetch_add(onward, Ordering::Relaxed);
         spent.longest[3].fetch_max(onward, Ordering::Relaxed);
@@ -307,6 +309,28 @@ impl Stamped {
             self.first.store(last, Ordering::Relaxed);
         }
         self.latest.store(last, Ordering::Relaxed);
+    }
+}
+
+/// 録画の放送の時刻。届いた TOT の時刻を、そのとき最後に出した音声の時刻と組にし、再生の時計の進みで進める。
+/// 一時停止・速度・シークに付いていき、読み込みが先に進んでいてもずれない。
+#[derive(Debug, Default)]
+struct Aired(Option<(Moment, i64)>);
+
+impl Aired {
+    /// 音声がまだ無ければ、組にするのは次の回。
+    fn hear(&mut self, guide: &Guide, newest_sound: u64) {
+        if let Some(told) = guide.told()
+            && newest_sound != 0
+            && self.0.is_none_or(|(had, _)| had != told)
+        {
+            self.0 = Some((told, newest_sound as i64));
+        }
+    }
+
+    fn now(&self, clock: Option<i64>) -> Option<Moment> {
+        let (moment, at) = self.0?;
+        Some(moment + (clock? - at).div_euclid(crate::engine::clock::HZ))
     }
 }
 
@@ -543,8 +567,10 @@ fn watched_program(
         })
 }
 
-pub(super) fn gather(engine: &Engine) -> Tables {
+/// 録画の時刻は `aired`（[`Aired`]）。番組表の TOT からの時刻は読み込みの分だけ先に進み、一時停止でも進む。
+pub(super) fn gather(engine: &Engine, live: bool, aired: Option<Moment>) -> Tables {
     let guide = engine.guide();
+    let clock = if live { guide.now() } else { aired };
     let si = engine.si();
     let identity = si.identity();
     let services: Vec<Service> = guide
@@ -593,8 +619,8 @@ pub(super) fn gather(engine: &Engine) -> Tables {
             .map(|(_, kind)| kind)
     });
     // 現在の番組は放送の時刻で探す。PC の時計だと録画で違う番組が出る。
-    let now = watching.and_then(|key| guide.at(key, guide.now()?).cloned());
-    let next = watching.and_then(|key| guide.after(key, guide.now()?).cloned());
+    let now = watching.and_then(|key| guide.at(key, clock?).cloned());
+    let next = watching.and_then(|key| guide.after(key, clock?).cloned());
     let mut emergency: Vec<isdb::nitdescriptors::EmergencyService> =
         si.emergency().cloned().collect();
     for warning in programs.iter().flat_map(|program| &program.emergency) {
@@ -645,7 +671,7 @@ pub(super) fn gather(engine: &Engine) -> Tables {
         services,
         pids,
         carried,
-        clock: guide.now(),
+        clock,
     }
 }
 

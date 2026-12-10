@@ -33,14 +33,20 @@ impl Screen {
             let _ = self.guide_to.send(ToGuide::List(asked));
         }
         // たまっていたら最後の一つだけ。途中のものは後の追加分に含まれる。
-        if let Some(listing) = self.listed.try_iter().last() {
+        if let Some(listing) = self
+            .listed
+            .try_iter()
+            // 番組表（deck から）より先に届いた新しい世代の一覧も受ける。
+            .filter(|listing| listing.generation >= self.guide.generation())
+            .last()
+        {
             self.listing = *listing;
             self.waiting = None;
             for sub in self.subs.values_mut() {
                 sub.dirty = true;
             }
         }
-        self.listing.now = Some(self.guide.now_or_machine());
+        self.listing.now = self.guide.shown_now();
         self.listing.jump = if self.waiting() { None } else { self.jump };
     }
 
@@ -416,7 +422,7 @@ impl Screen {
             }
             // スクロールできるのは今日の始まりから七日先の終わりまで（`ui::guide::epg::DAYS`）。
             Some(ui::guide::epg::Action::Shift(seconds)) => {
-                let now = self.guide.now_or_machine();
+                let now = self.guide.shown_now().unwrap_or(self.listing.from);
                 let first = ui::guide::epg::day_start(now) - 7 * 86_400;
                 let last =
                     first + i64::from(ui::guide::epg::DAYS) * 86_400 - i64::from(HOURS) * 3600;
@@ -424,10 +430,10 @@ impl Screen {
             }
             Some(ui::guide::epg::Action::Now) => {
                 self.from = None;
-                self.jump = Some(self.guide.now_or_machine());
+                self.jump = self.guide.shown_now();
             }
             Some(ui::guide::epg::Action::Day(n)) => {
-                let now = self.guide.now_or_machine();
+                let now = self.guide.shown_now().unwrap_or(self.listing.from);
                 let day = ui::guide::epg::day_start(now) + i64::from(n) * 86_400;
                 self.from = Some(day);
                 self.jump = Some(day);

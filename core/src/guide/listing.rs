@@ -20,6 +20,8 @@ pub struct Listing {
     /// 一度だけ。呼ぶ側が次の更新で消す。
     pub jump: Option<Moment>,
     pub search: Option<Arc<Search>>,
+    /// 作った番組表の [`super::Guide::generation`]。
+    pub generation: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
