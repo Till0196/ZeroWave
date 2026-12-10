@@ -329,8 +329,7 @@ impl Stage {
         {
             self.told_broadcast = Some(broadcast);
         }
-        let paused =
-            self.player.is_recording() && (self.player.paused() || self.player.buffering());
+        let paused = self.player.is_recording() && self.player.halted();
         if self.told_paused != paused
             && self.broadcast.try_send(ToBroadcast::Paused(paused)).is_ok()
         {

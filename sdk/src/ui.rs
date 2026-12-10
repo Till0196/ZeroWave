@@ -301,6 +301,9 @@ pub enum Inline {
         width: f32,
         #[serde(default)]
         hint: String,
+        /// Enter で確定した後も、フォーカスを欄に残す。中身はプラグインが次に返した `value` になる。
+        #[serde(default)]
+        keep_focus: bool,
     },
     /// 押すと `value` にチップの識別子、`removable` の × で `remove:<識別子>`。
     Chips {
@@ -473,6 +476,16 @@ pub struct Event {
     /// [`Inline::Input`] を Enter で確定した。ほかへフォーカスを移して確定したときは偽。
     #[serde(default)]
     pub entered: bool,
+}
+
+impl Event {
+    pub fn new(id: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            value: value.into(),
+            entered: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

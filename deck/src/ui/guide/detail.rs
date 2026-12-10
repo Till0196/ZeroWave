@@ -133,7 +133,7 @@ pub fn of(
         logo: guide.logo_of(key).cloned(),
         shared,
         follow,
-        now: Some(guide.now_or_machine()),
+        now: guide.shown_now(),
     }
 }
 

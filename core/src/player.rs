@@ -285,8 +285,7 @@ pub struct Player {
     hold: Arc<AtomicU32>,
     /// 表示に間に合わないフレームがこれより多くたまっていたら、一回でまとめて飛ばす。
     pile_most: usize,
-    read_stamp: Arc<AtomicI64>,
-    read_stamp_first: Arc<AtomicI64>,
+    read_stamp: Stamped,
     dropped_access: Arc<AtomicU64>,
     newest_access: Arc<AtomicU64>,
     oldest_access: Arc<AtomicU64>,

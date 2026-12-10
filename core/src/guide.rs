@@ -510,6 +510,16 @@ pub struct Stored {
     pub reader: db::ExtendedFile,
 }
 
+#[cfg(feature = "epg-db")]
+impl Stored {
+    fn new(pairs: &[(String, String)], reader: &db::ExtendedFile) -> Self {
+        Self {
+            digest: extended_hash(pairs),
+            reader: reader.clone(),
+        }
+    }
+}
+
 impl PartialEq for Stored {
     fn eq(&self, other: &Self) -> bool {
         self.digest == other.digest
@@ -765,8 +775,10 @@ impl Programme {
     /// 届いた拡張説明に替える。ファイルにある物と同じなら替えない（メモリーへ戻して写すことになる）。
     fn take_extended(&mut self, told: Vec<(String, String)>, stored: Option<Stored>) {
         if !told.is_empty() {
-            if self.stored_extended.as_ref().map(|stored| stored.digest)
-                != Some(extended_hash(&told))
+            if self
+                .stored_extended
+                .as_ref()
+                .is_none_or(|stored| stored.digest != extended_hash(&told))
             {
                 self.extended = told;
                 self.stored_extended = None;
@@ -983,8 +995,6 @@ impl Guide {
             logos: self.logos.clone(),
             blank_logos: self.blank_logos.clone(),
             now: self.now,
-            recorded: self.recorded,
-            generation: self.generation,
             offset: self.offset,
             ..Self::default()
         }
@@ -1422,10 +1432,7 @@ impl Guide {
             }
             for programme in Arc::make_mut(by_time).values_mut() {
                 if holds(programme) {
-                    programme.stored_extended = Some(Stored {
-                        digest: extended_hash(&programme.extended),
-                        reader: reader.clone(),
-                    });
+                    programme.stored_extended = Some(Stored::new(&programme.extended, reader));
                     programme.extended = Vec::new();
                     stripped += 1;
                 }

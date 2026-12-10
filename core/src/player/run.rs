@@ -108,8 +108,7 @@ pub(super) fn read(
                 }
                 // 容量一つのチャネルなので、詰まっていたら送らない。
                 Ask::Tables => {
-                    let aired = aired.now(shared.with_clock(|clock| clock.now()));
-                    let _ = told.try_send(gather(engine, live, aired));
+                    let _ = told.try_send(gather(engine, live, shared, &aired));
                 }
                 Ask::Guide if engine.mixing() != crate::filters::packet::ts::Mixing::One => {}
                 Ask::Guide => {
@@ -210,8 +209,7 @@ pub(super) fn read(
         let mixed = engine.mixed_streams();
         engine.push(taken);
         if engine.mixed_streams() != mixed {
-            let now = aired.now(shared.with_clock(|clock| clock.now()));
-            let _ = told.try_send(gather(engine, live, now));
+            let _ = told.try_send(gather(engine, live, shared, &aired));
         }
         // チャネルへ流す前に行う（でないと最初の run は音声のスレッドが捨てる）。
         tell_chosen(engine, shared, &mut told_sound);
@@ -238,7 +236,8 @@ pub(super) fn read(
         );
         held.release(shared, data);
         if !live {
-            aired.hear(engine.guide(), newest_sound.load(Ordering::Relaxed));
+            let read = stamped.reached(engine.container(), newest_sound);
+            aired.hear(engine.guide(), read);
         }
         let onward = apart.elapsed().as_micros() as u64;
         spent.onward.fetch_add(onward, Ordering::Relaxed);
@@ -297,7 +296,41 @@ pub(super) struct Stamped {
     pub first: Arc<AtomicI64>,
 }
 
+impl Default for Stamped {
+    fn default() -> Self {
+        Self {
+            latest: Arc::new(AtomicI64::new(i64::MIN)),
+            first: Arc::new(AtomicI64::new(i64::MIN)),
+        }
+    }
+}
+
 impl Stamped {
+    /// 再生の時計の基準に直した時刻。
+    pub fn now(&self, container: crate::filters::Container) -> Option<i64> {
+        let latest = self.latest.load(Ordering::Relaxed);
+        let first = self.first.load(Ordering::Relaxed);
+        if latest == i64::MIN || first == i64::MIN {
+            return None;
+        }
+        Some(match container {
+            crate::filters::Container::Ts => latest,
+            crate::filters::Container::Tlv => latest - first,
+        })
+    }
+
+    /// 読み込みが進んだ所。最後に出した音声の時刻で、音声が無ければ伝送路の時刻。
+    pub fn reached(
+        &self,
+        container: crate::filters::Container,
+        newest_sound: &AtomicU64,
+    ) -> Option<i64> {
+        match newest_sound.load(Ordering::Relaxed) {
+            0 => self.now(container),
+            newest => Some(newest as i64),
+        }
+    }
+
     pub fn note(&self, container: crate::filters::Container, bytes: &[u8]) {
         let Some(last) = crate::input::span::stamps(container, bytes)
             .last()
@@ -312,19 +345,17 @@ impl Stamped {
     }
 }
 
-/// 録画の放送の時刻。届いた TOT の時刻を、そのとき最後に出した音声の時刻と組にし、再生の時計の進みで進める。
+/// 録画の放送の時刻。届いた TOT の時刻を、そのとき読み込みが進んでいた所（[`Stamped::reached`]）と組にし、再生の時計の進みで進める。
 /// 一時停止・速度・シークに付いていき、読み込みが先に進んでいてもずれない。
 #[derive(Debug, Default)]
 struct Aired(Option<(Moment, i64)>);
 
 impl Aired {
-    /// 音声がまだ無ければ、組にするのは次の回。
-    fn hear(&mut self, guide: &Guide, newest_sound: u64) {
-        if let Some(told) = guide.told()
-            && newest_sound != 0
+    fn hear(&mut self, guide: &Guide, read: Option<i64>) {
+        if let (Some(told), Some(read)) = (guide.told(), read)
             && self.0.is_none_or(|(had, _)| had != told)
         {
-            self.0 = Some((told, newest_sound as i64));
+            self.0 = Some((told, read));
         }
     }
 
@@ -567,10 +598,13 @@ fn watched_program(
         })
 }
 
-/// 録画の時刻は `aired`（[`Aired`]）。番組表の TOT からの時刻は読み込みの分だけ先に進み、一時停止でも進む。
-pub(super) fn gather(engine: &Engine, live: bool, aired: Option<Moment>) -> Tables {
+fn gather(engine: &Engine, live: bool, shared: &Shared, aired: &Aired) -> Tables {
     let guide = engine.guide();
-    let clock = if live { guide.now() } else { aired };
+    let clock = if live {
+        guide.now()
+    } else {
+        aired.now(shared.with_clock(|clock| clock.now()))
+    };
     let si = engine.si();
     let identity = si.identity();
     let services: Vec<Service> = guide
@@ -1074,5 +1108,28 @@ mod jump_tests {
         assert!(!resuming.jumped(1, 1_920 + JUMP_AHEAD + 1 + 1_920));
         assert!(resuming.jumped(1, 1_920 + JUMP_AHEAD + 1 + 1_920 - JUMP_BACK - 1));
         assert!(resuming.jump < 0);
+    }
+
+    #[test]
+    fn a_recording_without_sound_is_still_dated() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        use super::{Aired, Stamped};
+        use crate::filters::Container;
+
+        let second = crate::engine::clock::HZ;
+        let mut guide = crate::guide::Guide::new();
+        guide.tell_time(1000);
+        let (stamped, sound) = (Stamped::default(), AtomicU64::new(0));
+        let mut aired = Aired::default();
+        aired.hear(&guide, stamped.reached(Container::Ts, &sound));
+        assert_eq!(aired.now(Some(0)), None, "何も読んでいない");
+        stamped.first.store(10 * second, Ordering::Relaxed);
+        stamped.latest.store(30 * second, Ordering::Relaxed);
+        aired.hear(&guide, stamped.reached(Container::Ts, &sound));
+        assert_eq!(aired.now(Some(25 * second)), Some(995));
+        assert_eq!(stamped.now(Container::Tlv), Some(20 * second));
+        sound.store(31 * second as u64, Ordering::Relaxed);
+        assert_eq!(stamped.reached(Container::Ts, &sound), Some(31 * second));
     }
 }

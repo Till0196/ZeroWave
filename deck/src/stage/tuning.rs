@@ -406,13 +406,11 @@ impl Stage {
             ),
             from,
             hours,
-            now: Some(now),
+            now: self.guide.shown_now(),
             band,
             bands: self.bands(),
             watching,
-            jump: None,
-            search: None,
-            generation: self.guide.generation(),
+            ..Default::default()
         });
     }
 

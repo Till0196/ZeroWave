@@ -193,11 +193,7 @@ fn toggle(
         galley,
         colour,
     );
-    clicked.then(|| Event {
-        id: id.to_owned(),
-        value: (!on).to_string(),
-        ..Event::default()
-    })
+    clicked.then(|| Event::new(id, (!on).to_string()))
 }
 
 fn tick_box(form: &Form<'_, '_>, rect: Rect, on: bool) {
@@ -278,17 +274,14 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                     &choices,
                 );
                 x = rect.right() + 8.0;
-                (now != *value).then(|| Event {
-                    id: id.clone(),
-                    value: now,
-                    ..Event::default()
-                })
+                (now != *value).then(|| Event::new(id, now))
             }
             Inline::Input {
                 id,
                 value,
                 width,
                 hint,
+                keep_focus,
             } => {
                 let width = if *width > 0.0 {
                     *width
@@ -300,7 +293,7 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                     vec2(width.min(right - x), skin::SELECT_HEIGHT),
                 );
                 x = rect.right() + 8.0;
-                input(form, scope, id, value, hint, rect)
+                input(form, scope, id, value, hint, *keep_focus, rect)
             }
             Inline::Chips {
                 id,
@@ -319,11 +312,7 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                 let width = text_width(form, &button.label, skin::TEXT_SIZE) + 24.0;
                 let rect = Rect::from_min_size(pos2(x, middle - 12.0), vec2(width.max(28.0), 24.0));
                 x = rect.right() + 6.0;
-                button_at(form, scope, rect, button).then(|| Event {
-                    id: button.id.clone(),
-                    value: String::new(),
-                    ..Event::default()
-                })
+                button_at(form, scope, rect, button).then(|| Event::new(&button.id, ""))
             }
         };
         if said.is_none() {
@@ -361,6 +350,7 @@ fn input(
     id: &str,
     value: &str,
     hint: &str,
+    keep_focus: bool,
     frame: Rect,
 ) -> Option<Event> {
     let look = form.look;
@@ -400,11 +390,13 @@ fn input(
     if response.lost_focus() {
         ctx.data_mut(|data| data.remove::<String>(buffer_id));
         let entered = inner.input(|input| input.key_pressed(egui::Key::Enter));
+        if entered && keep_focus {
+            response.request_focus();
+        }
         if entered || buffer != value {
             return Some(Event {
-                id: id.to_owned(),
-                value: buffer,
                 entered,
+                ..Event::new(id, buffer)
             });
         }
     }
@@ -471,15 +463,12 @@ fn chips_at(
                 && response
                     .interact_pointer_pos()
                     .is_some_and(|p| p.x > rect.right() - 18.0);
-            said = Some(Event {
-                id: id.to_owned(),
-                value: if on_cross {
-                    format!("remove:{}", chip.id)
-                } else {
-                    chip.id.clone()
-                },
-                ..Event::default()
-            });
+            let value = if on_cross {
+                format!("remove:{}", chip.id)
+            } else {
+                chip.id.clone()
+            };
+            said = Some(Event::new(id, value));
         }
         if removable {
             icons::paint_at(
@@ -545,11 +534,7 @@ fn buttons_at(
     for (button, width) in buttons.iter().zip(widths) {
         let rect = Rect::from_min_size(pos2(x, row.top()), vec2(width, row.height()));
         if button_at(form, scope, rect, button) {
-            picked = Some(Event {
-                id: button.id.clone(),
-                value: String::new(),
-                ..Event::default()
-            });
+            picked = Some(Event::new(&button.id, ""));
         }
         x = rect.right() + 6.0;
     }
@@ -713,11 +698,7 @@ fn table(
             }
         }
         if response.clicked() {
-            picked = Some(Event {
-                id: id.to_owned(),
-                value: row.id.clone(),
-                ..Event::default()
-            });
+            picked = Some(Event::new(id, &row.id));
         }
         let dim = |colour: Color32| {
             if row.dim {
@@ -847,11 +828,7 @@ fn table(
                         )
                         .clicked();
                     tick_box(form, tick, *on);
-                    clicked.then(|| Event {
-                        id: id.clone(),
-                        value: (!*on).to_string(),
-                        ..Event::default()
-                    })
+                    clicked.then(|| Event::new(id, (!*on).to_string()))
                 }
                 Cell::Choice { id, options, value } => {
                     let select = Rect::from_min_size(
@@ -872,11 +849,7 @@ fn table(
                         &mut now,
                         &choices,
                     );
-                    (now != *value).then(|| Event {
-                        id: id.clone(),
-                        value: now,
-                        ..Event::default()
-                    })
+                    (now != *value).then(|| Event::new(id, now))
                 }
                 Cell::Buttons { buttons } => {
                     let row_rect = Rect::from_min_max(
@@ -1081,11 +1054,7 @@ pub fn show_window(
                 },
             );
             if response.clicked() && !chosen {
-                said = Some(Event {
-                    id: String::from("tab"),
-                    value: tab.clone(),
-                    ..Event::default()
-                });
+                said = Some(Event::new("tab", tab));
             }
             x = rect.right() + 4.0;
         }
@@ -1324,7 +1293,7 @@ mod tests {
     }
 
     /// 「前」の入った欄にフレームごとの操作を与えて、届いたイベントの中身と `entered`。
-    fn said(frames: Vec<Vec<egui::Event>>) -> Vec<(String, bool)> {
+    fn said(keep_focus: bool, frames: Vec<Vec<egui::Event>>) -> Vec<(String, bool)> {
         let context = egui::Context::default();
         let look = crate::ui::theme::settings::skin(crate::ui::theme::Mode::Dark);
         let mut said = Vec::new();
@@ -1340,7 +1309,9 @@ mod tests {
             let _ = context.run_ui(input, |ui| {
                 let mut at = 0.0;
                 let mut form = Form::new(ui, &look, FIELD, &mut at);
-                if let Some(event) = super::input(&mut form, "page", "say", "前", "", FIELD) {
+                if let Some(event) =
+                    super::input(&mut form, "page", "say", "前", "", keep_focus, FIELD)
+                {
                     said.push((event.value, event.entered));
                 }
             });
@@ -1353,21 +1324,33 @@ mod tests {
         let field = || click(FIELD.center());
         let typed = || vec![egui::Event::Text(String::from("後"))];
         let away = || click(pos2(300.0, 200.0));
-        let entered = said(vec![field(), typed(), enter()]);
+        let entered = said(false, vec![field(), typed(), enter()]);
         assert!(
             matches!(&entered[..], [(value, true)] if value.contains('後')),
             "{entered:?}"
         );
-        let left = said(vec![field(), typed(), away()]);
+        let left = said(false, vec![field(), typed(), away()]);
         assert!(
             matches!(&left[..], [(value, false)] if value.contains('後')),
             "{left:?}"
         );
         assert_eq!(
-            said(vec![field(), enter()]),
+            said(false, vec![field(), enter()]),
             [(String::from("前"), true)],
             "変えていなくても Enter は届く"
         );
-        assert!(said(vec![field(), away()]).is_empty());
+        assert!(said(false, vec![field(), away()]).is_empty());
+    }
+
+    #[test]
+    fn the_field_can_be_kept_after_enter() {
+        let typed = || vec![egui::Event::Text(String::from("後"))];
+        let frames = || vec![click(FIELD.center()), typed(), enter(), typed(), enter()];
+        assert_eq!(said(false, frames()).len(), 1);
+        let kept = said(true, frames());
+        assert!(
+            matches!(&kept[..], [(first, true), (second, true)] if first == second),
+            "確定するたびに中身は `value` に戻る: {kept:?}"
+        );
     }
 }

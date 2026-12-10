@@ -355,7 +355,7 @@ impl Player {
         if self.has_sound && !self.soundless() {
             return;
         }
-        if self.paused || self.buffering {
+        if self.halted() {
             return;
         }
         // ライブ再生では、デコードできた一番新しいフレームの時刻より先へ進めない。でないと受信やデコードが
