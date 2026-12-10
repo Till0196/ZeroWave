@@ -274,6 +274,7 @@ pub fn wants_frames() -> bool {
 
 impl Drop for Hooks {
     fn drop(&mut self) {
+        self.cancel_build();
         for stage in self.deinterlace.iter_mut().chain(&mut self.picture) {
             if let Some(marker) = stage.marker.take() {
                 marker.clear();
