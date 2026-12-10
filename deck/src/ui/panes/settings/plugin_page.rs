@@ -4,7 +4,7 @@
 //! プラグインのページ（`ui` hook、[`zwsdk::ui::Page`]）を、設定ウィンドウのウィジェットで表示する別ウィンドウ。
 
 use egui::{Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
-use zwsdk::ui::{Cell, Event, Inline, Node, Tone};
+use zwsdk::ui::{Cell, Event, Inline, Input, Node, Scroll, Tone};
 
 use super::fill::{Fill, TRACK};
 use super::form::Label;
@@ -89,11 +89,7 @@ fn render(
                 *form.at += height;
                 None
             }
-            Node::Scroll {
-                nodes,
-                foot,
-                follow,
-            } => scroll(form, scope, index, nodes, foot, *follow, bound),
+            Node::Scroll(part) => scroll(form, scope, index, part, bound),
             Node::Segments { id, options, value } => {
                 plugin_bound::segments(form, scope, id, options, value)
             }
@@ -276,15 +272,9 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                 x = rect.right() + 8.0;
                 (now != *value).then(|| Event::new(id, now))
             }
-            Inline::Input {
-                id,
-                value,
-                width,
-                hint,
-                keep_focus,
-            } => {
-                let width = if *width > 0.0 {
-                    *width
+            Inline::Input(field) => {
+                let width = if field.width > 0.0 {
+                    field.width
                 } else {
                     skin::SELECT_WIDTH
                 };
@@ -293,7 +283,7 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                     vec2(width.min(right - x), skin::SELECT_HEIGHT),
                 );
                 x = rect.right() + 8.0;
-                input(form, scope, id, value, hint, *keep_focus, rect)
+                input(form, scope, field, rect)
             }
             Inline::Chips {
                 id,
@@ -328,7 +318,7 @@ fn trailing_width(form: &Form<'_, '_>, items: &[Inline]) -> f32 {
         .iter()
         .map(|item| match item {
             Inline::Text { text, .. } => text_width(form, text, skin::TEXT_SIZE) + 8.0,
-            Inline::Choice { width, .. } | Inline::Input { width, .. } => {
+            Inline::Choice { width, .. } | Inline::Input(Input { width, .. }) => {
                 (if *width > 0.0 {
                     *width
                 } else {
@@ -344,15 +334,8 @@ fn trailing_width(form: &Form<'_, '_>, items: &[Inline]) -> f32 {
 }
 
 /// 書き込む欄。一文字ごとに返すと入力の途中で中身が入れ替わるので、書き終えたらイベントにする。
-fn input(
-    form: &mut Form<'_, '_>,
-    scope: &str,
-    id: &str,
-    value: &str,
-    hint: &str,
-    keep_focus: bool,
-    frame: Rect,
-) -> Option<Event> {
+fn input(form: &mut Form<'_, '_>, scope: &str, field: &Input, frame: Rect) -> Option<Event> {
+    let (id, value) = (field.id.as_str(), field.value.as_str());
     let look = form.look;
     let painter = form.ui.painter();
     painter.rect_filled(frame, skin::SELECT_ROUNDING, look.select_fill);
@@ -379,7 +362,7 @@ fn input(
         egui::TextEdit::singleline(&mut buffer)
             .id(edit_id)
             .frame(egui::Frame::NONE)
-            .hint_text(hint)
+            .hint_text(&field.hint)
             .desired_width(f32::INFINITY)
             .font(font)
             .text_color(look.text),
@@ -390,14 +373,11 @@ fn input(
     if response.lost_focus() {
         ctx.data_mut(|data| data.remove::<String>(buffer_id));
         let entered = inner.input(|input| input.key_pressed(egui::Key::Enter));
-        if entered && keep_focus {
+        if entered && field.keep_focus {
             response.request_focus();
         }
         if entered || buffer != value {
-            return Some(Event {
-                entered,
-                ..Event::new(id, buffer)
-            });
+            return Some(Event::new(id, buffer).entered(entered));
         }
     }
     None
@@ -886,12 +866,9 @@ const LEAD: f32 = 2.0;
 
 /// 左右を別々にスクロールする [`Node::Columns`] か [`Node::Scroll`] があれば、ページ自体はスクロールしない。
 fn fills(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| {
-        matches!(
-            node,
-            Node::Columns { scroll: true, .. } | Node::Scroll { .. }
-        )
-    })
+    nodes
+        .iter()
+        .any(|node| matches!(node, Node::Columns { scroll: true, .. } | Node::Scroll(_)))
 }
 
 /// 列ごとの、スクロールする項目と下に固定する項目。
@@ -957,15 +934,13 @@ fn scroll(
     form: &mut Form<'_, '_>,
     scope: &str,
     index: usize,
-    nodes: &[Node],
-    foot: &[Node],
-    follow: bool,
+    part: &Scroll,
     bound: &mut Bound<'_>,
 ) -> Option<Event> {
     let x = (form.body.left(), form.body.right());
-    let fill = Fill::begin(form, ("plugin", scope, index), x).following(follow);
+    let fill = Fill::begin(form, ("plugin", scope, index), x).following(part.follow);
     let span = (x.0, x.1 - skin::PAD + TRACK);
-    filled(form, &fill, span, nodes, foot, scope, bound)
+    filled(form, &fill, span, &part.nodes, &part.foot, scope, bound)
 }
 
 fn filled(
@@ -1296,6 +1271,7 @@ mod tests {
     fn said(keep_focus: bool, frames: Vec<Vec<egui::Event>>) -> Vec<(String, bool)> {
         let context = egui::Context::default();
         let look = crate::ui::theme::settings::skin(crate::ui::theme::Mode::Dark);
+        let field = Input::new("say", "前").keep_focus(keep_focus);
         let mut said = Vec::new();
         for events in std::iter::once(Vec::new())
             .chain(frames)
@@ -1309,9 +1285,7 @@ mod tests {
             let _ = context.run_ui(input, |ui| {
                 let mut at = 0.0;
                 let mut form = Form::new(ui, &look, FIELD, &mut at);
-                if let Some(event) =
-                    super::input(&mut form, "page", "say", "前", "", keep_focus, FIELD)
-                {
+                if let Some(event) = super::input(&mut form, "page", &field, FIELD) {
                     said.push((event.value, event.entered));
                 }
             });

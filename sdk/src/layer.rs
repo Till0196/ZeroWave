@@ -154,7 +154,8 @@ pub enum Key {
     DataButton,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Message {
     Streams(Vec<DataStream>),
     Application(Option<ApplicationService>),
@@ -178,19 +179,25 @@ pub enum Message {
     Broadcast(Broadcast),
     Retuned,
     Sought,
+    /// 放送の時刻（UNIX 秒）。時刻か `rate` が変わるたびに届く。
     Clock {
         unix: i64,
+        /// 録画の再生か。`unix` は録った時刻。
         recorded: bool,
+        /// 次の `Clock` までに時刻が進む速さ。等速は 1、録画の一時停止や読み込み待ちで止まっている間は 0。
+        #[serde(default = "normal_rate")]
+        rate: f64,
     },
-    /// 録画の再生が止まった（真）か、また動き出した（偽）か。一時停止のほか、読み込みが追いつかない間も止まる。
-    /// `clock` を欲しいレイヤーに届く。
-    Paused(bool),
     Area {
         width: u32,
         height: u32,
     },
     CaptionShown(u8),
     Popup(Option<(u32, u32)>),
+}
+
+fn normal_rate() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -390,8 +397,8 @@ mod tests {
             Message::Clock {
                 unix: 1,
                 recorded: true,
+                rate: 0.0,
             },
-            Message::Paused(true),
         ] {
             let json = to_json(&message);
             assert_eq!(

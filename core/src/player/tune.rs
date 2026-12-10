@@ -548,6 +548,17 @@ impl Player {
         self.pace
     }
 
+    /// 放送の時刻が進む速さ。録画が止まっている間は 0。
+    pub fn rate(&self) -> f64 {
+        if self.recording.is_none() {
+            1.0
+        } else if self.halted() {
+            0.0
+        } else {
+            self.pace
+        }
+    }
+
     /// 録画のこの位置（0〜1）から読み直す。
     pub fn seek_to(&mut self, fraction: f32) -> bool {
         self.reopen(fraction, None)
