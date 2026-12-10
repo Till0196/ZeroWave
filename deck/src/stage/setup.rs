@@ -50,6 +50,7 @@ impl Stage {
             told_broadcast: None,
             told_clock: None,
             told_hold: false,
+            told_paused: false,
             told_scene: None,
             status: Status::default(),
             wants_guide: false,

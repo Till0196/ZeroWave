@@ -624,8 +624,13 @@ fn pages(
     picked
 }
 
+/// いちばん下まで送ったときの位置。
+fn most(rect: Rect, content: f32) -> f32 {
+    (content - rect.height()).max(0.0)
+}
+
 fn scrolled(ui: &Ui, rect: Rect, scroll: f32, content: f32) -> f32 {
-    let most = (content - rect.height()).max(0.0);
+    let most = most(rect, content);
     let scroll = (scroll - wheeled(ui, rect)).clamp(0.0, most);
     dragged(ui, rect, scroll, content)
 }
@@ -638,7 +643,7 @@ fn bar_track(rect: Rect) -> Rect {
 }
 
 fn bar_thumb(track: Rect, rect: Rect, scroll: f32, content: f32) -> (f32, f32) {
-    let most = (content - rect.height()).max(0.0);
+    let most = most(rect, content);
     let height = (track.height() * rect.height() / content).max(18.0);
     let top = track.top() + (track.height() - height) * (scroll / most);
     (height, top)
@@ -649,7 +654,7 @@ fn bar_id(rect: Rect) -> egui::Id {
 }
 
 fn dragged(ui: &Ui, rect: Rect, scroll: f32, content: f32) -> f32 {
-    let most = (content - rect.height()).max(0.0);
+    let most = most(rect, content);
     if most <= 0.0 {
         return scroll;
     }

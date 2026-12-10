@@ -348,6 +348,8 @@ pub struct Stage {
     told_clock: Option<zwcore::guide::Moment>,
     /// 番組表のスレッドに番組表の時計を止めさせているか（録画の一時停止）。
     told_hold: bool,
+    /// レイヤーに録画の再生が止まっていると伝えたか（[`zwsdk::layer::Message::Paused`]）。
+    told_paused: bool,
     told_scene: Option<SceneMark>,
     status: Status,
     wants_guide: bool,

@@ -135,7 +135,7 @@ export type Node =
    * ページの残りの高さを埋めて `nodes` だけを別にスクロールし、`foot` はスクロールせず下に固定する。
    * これより上の項目は止まったままで、ページ自体はスクロールしない。ページの最後に置く。
    */
-  | { kind: "scroll"; nodes: Node[]; foot?: Node[] }
+  | { kind: "scroll"; nodes: Node[]; foot?: Node[]; follow?: boolean }
   /** 選ぶと `id` のイベントが `value` に選んだ項目の識別子で届く。 */
   | { kind: "segments"; id: string; options: [string, string][]; value: string }
   /** `kind = "program"` のキーのカード（下のパネルでは見せるだけ）。 */

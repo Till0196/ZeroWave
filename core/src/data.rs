@@ -39,6 +39,7 @@ pub enum ToBroadcast {
     Sought,
     /// UNIX 秒と、録画の再生か。録画なら録った時刻を今とする。
     Clock(i64, bool),
+    Paused(bool),
     Area(u32, u32),
     Captions(u8),
     /// 文字スーパー（0 表示しない、1 第 1 言語、2 第 2 言語）。
@@ -197,6 +198,8 @@ struct Thread {
     caption_streams: Vec<CaptionStream>,
     area: (u32, u32),
     popup: Option<(u32, u32)>,
+    /// 録画の再生が止まっているか。後から読み込んだレイヤーにも伝える。
+    paused: bool,
     retunes_seen: u64,
     sound: Option<std::sync::mpsc::Sender<Say>>,
     replaces_captions: bool,
@@ -250,6 +253,7 @@ fn once(
         caption_streams: Vec::new(),
         area: (1920, 1080),
         popup: None,
+        paused: false,
         retunes_seen: 0,
         sound: config.sound.clone(),
         replaces_captions,
@@ -388,6 +392,10 @@ impl Thread {
             ToBroadcast::Clock(unix, recorded) => {
                 self.tell(Want::Clock, Message::Clock { unix, recorded }, &[]);
             }
+            ToBroadcast::Paused(paused) => {
+                self.paused = paused;
+                self.tell(Want::Clock, Message::Paused(paused), &[]);
+            }
             ToBroadcast::Area(width, height) => {
                 if self.area != (width, height) && width > 0 && height > 0 {
                     self.area = (width, height);
@@ -439,6 +447,9 @@ impl Thread {
             });
             if run.wants(Want::Popup) && self.popup.is_some() {
                 run.tell(Message::Popup(self.popup));
+            }
+            if run.wants(Want::Clock) && self.paused {
+                run.tell(Message::Paused(true));
             }
             if run.wants(Want::Streams) && !self.streams.is_empty() {
                 run.tell(Message::Streams(
