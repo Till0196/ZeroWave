@@ -191,6 +191,7 @@ const conns = {};
 globalThis.__zwNew = () => {
   said.push(`cfg ${__zw.cfgGet("net")} ${__zw.cfgGet("nothing")}`);
   conns.http = __zw.netOpen("POST", "http://example.jp/a", "x-a: 1\n", new Uint8Array([104, 105]));
+  conns.get = __zw.netOpen("GET", "http://example.jp/g", "", null);
   conns.ws = __zw.netWebSocket("ws://example.jp/s", "chat", "");
 };
 globalThis.__zwMessage = () => {};
@@ -266,6 +267,10 @@ fn a_script_talks_through_the_host_network() {
             "http 2 ab",
             "http 2 c",
             "http 4 ",
+            "get 1 content-type: text/plain",
+            "get 2 ab",
+            "get 2 c",
+            "get 4 ",
             "ws 1 ",
             "ws 3 hello",
         ]
@@ -274,6 +279,7 @@ fn a_script_talks_through_the_host_network() {
         *seen.lock().unwrap(),
         [
             "open POST http://example.jp/a x-a=1 hi",
+            "open GET http://example.jp/g  -",
             "open GET ws://example.jp/s  -",
             "text hi",
             "close 1000 b",

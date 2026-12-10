@@ -334,6 +334,9 @@ impl Stage {
             self.told_hold = hold;
             let _ = self.guide_to.send(ToGuide::Hold(hold));
         }
+        if self.told_paused != hold && self.broadcast.try_send(ToBroadcast::Paused(hold)).is_ok() {
+            self.told_paused = hold;
+        }
         if let Some(clock) = tables.clock
             && self.told_clock != Some(clock)
         {

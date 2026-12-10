@@ -182,6 +182,9 @@ pub enum Message {
         unix: i64,
         recorded: bool,
     },
+    /// 録画の再生が止まった（真）か、また動き出した（偽）か。一時停止のほか、読み込みが追いつかない間も止まる。
+    /// `clock` を欲しいレイヤーに届く。
+    Paused(bool),
     Area {
         width: u32,
         height: u32,
@@ -388,6 +391,7 @@ mod tests {
                 unix: 1,
                 recorded: true,
             },
+            Message::Paused(true),
         ] {
             let json = to_json(&message);
             assert_eq!(

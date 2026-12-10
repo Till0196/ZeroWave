@@ -89,7 +89,11 @@ fn render(
                 *form.at += height;
                 None
             }
-            Node::Scroll { nodes, foot } => scroll(form, scope, index, nodes, foot, bound),
+            Node::Scroll {
+                nodes,
+                foot,
+                follow,
+            } => scroll(form, scope, index, nodes, foot, *follow, bound),
             Node::Segments { id, options, value } => {
                 plugin_bound::segments(form, scope, id, options, value)
             }
@@ -972,10 +976,11 @@ fn scroll(
     index: usize,
     nodes: &[Node],
     foot: &[Node],
+    follow: bool,
     bound: &mut Bound<'_>,
 ) -> Option<Event> {
     let x = (form.body.left(), form.body.right());
-    let fill = Fill::begin(form, ("plugin", scope, index), x);
+    let fill = Fill::begin(form, ("plugin", scope, index), x).following(follow);
     let span = (x.0, x.1 - skin::PAD + TRACK);
     filled(form, &fill, span, nodes, foot, scope, bound)
 }

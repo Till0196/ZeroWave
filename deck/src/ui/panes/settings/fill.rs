@@ -7,7 +7,7 @@
 use egui::{Rect, pos2};
 
 use super::form::Form;
-use super::{scroll_bar, scrolled};
+use super::{most, scroll_bar, scrolled};
 
 /// ページの下の余白と、スクロールする所の最小の高さ。
 const BOTTOM: f32 = 8.0;
@@ -29,6 +29,7 @@ struct Kept {
 pub(super) struct Fill {
     id: egui::Id,
     rect: Rect,
+    follow: bool,
 }
 
 impl Fill {
@@ -48,7 +49,13 @@ impl Fill {
         Self {
             id,
             rect: Rect::from_min_max(pos2(x.0, top), pos2(x.1, bottom)),
+            follow: false,
         }
+    }
+
+    /// いちばん下を見ている間は、中身が伸びるとその下まで送る。
+    pub(super) fn following(self, follow: bool) -> Self {
+        Self { follow, ..self }
     }
 
     /// スクロールする所。
@@ -70,9 +77,13 @@ impl Fill {
             pos2(span.1, self.rect.bottom()),
         );
         kept.scroll = scrolled(form.ui, wheel, kept.scroll, kept.content);
+        let at_bottom = kept.scroll >= most(self.rect, kept.content) - 0.5;
         let mut at = self.rect.top() + lead - kept.scroll;
         let said = form.clipped(self.rect, &mut at, draw);
         let content = at + kept.scroll - self.rect.top();
+        if self.follow && at_bottom {
+            kept.scroll = most(self.rect, content);
+        }
         scroll_bar(form.ui, form.look, wheel, kept.scroll, content);
         let grew = (content - kept.content).abs() > 0.5;
         kept.content = content;

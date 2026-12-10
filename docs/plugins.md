@@ -73,6 +73,7 @@ stream のプラグインはマニフェストの `order` の小さい順に通�
   データ放送は `at: databroadcast` のレイヤー（文書の大きさ・映像の位置・別ウィンドウはこのレイヤーだけが指定できます）。
   プラグインが無ければ、そのレイヤーが表示されないだけです。
   キーは押したときの `Message::Key` と、離したときの `Message::KeyUp` が届きます。
+  録画の再生が止まったときと動き出したときは、`clock` を欲しいレイヤーに `Message::Paused` が届きます。
   呼び出しの途中で絵を出すときは `zw_layer_v1` の `present`（Rust は `zwsdk::plug::host::present`）を、
   スレッドを止めて待つときは `zw_clock_v1` の `sleep`（`zwsdk::plug::host::sleep`）を使います。
   待っている間は呼び出しの時間の制限に数えず、選局やレイヤーの停止で打ち切られます。

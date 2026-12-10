@@ -211,10 +211,13 @@ pub enum Node {
     },
     /// ページの残りの高さを埋めて `nodes` だけを別にスクロールし、`foot` はスクロールせず下に固定する。
     /// これより上の項目は止まったままで、ページ自体はスクロールしない。ページの最後に置く。
+    /// `follow` が真なら、いちばん下を見ている間は、項目が増えるとその下まで送る。
     Scroll {
         nodes: Vec<Node>,
         #[serde(default)]
         foot: Vec<Node>,
+        #[serde(default)]
+        follow: bool,
     },
     /// 選ぶと `id` のイベントが `value` に選んだ項目の識別子で届く。
     Segments {
@@ -675,14 +678,14 @@ mod tests {
     fn a_scroll_holds_its_nodes_and_foot() {
         let node: Node = from_json(
             br#"{"kind":"scroll","nodes":[{"kind":"space","height":4}],
-                 "foot":[{"kind":"buttons","buttons":[]}]}"#,
+                 "foot":[{"kind":"buttons","buttons":[]}],"follow":true}"#,
         )
         .unwrap();
         assert!(
-            matches!(&node, Node::Scroll { nodes, foot } if nodes.len() == 1 && foot.len() == 1)
+            matches!(&node, Node::Scroll { nodes, foot, follow: true } if nodes.len() == 1 && foot.len() == 1)
         );
         let bare: Node = from_json(br#"{"kind":"scroll","nodes":[]}"#).unwrap();
-        assert!(matches!(bare, Node::Scroll { foot, .. } if foot.is_empty()));
+        assert!(matches!(bare, Node::Scroll { foot, follow: false, .. } if foot.is_empty()));
     }
 
     #[test]

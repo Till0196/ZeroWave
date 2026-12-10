@@ -21,7 +21,7 @@
 use std::cell::RefCell;
 
 use javy_plugin_api::javy::quickjs::{
-    prelude::Func, prelude::Opt, prelude::Rest, Context, Ctx, Function, Object, TypedArray, Value,
+    prelude::Func, prelude::Rest, Context, Ctx, Function, Object, TypedArray, Value,
 };
 use javy_plugin_api::{javy::Runtime, Config};
 
@@ -337,9 +337,9 @@ fn modify_runtime(runtime: Runtime) -> Runtime {
         // ヘッダーは `名前: 値` を改行で並べたもの。本文が無ければ null。
         put!(
             "netOpen",
-            |method: String, url: String, headers: String, body: Opt<TypedArray<'_, u8>>| {
+            |method: String, url: String, headers: String, body: Option<TypedArray<'_, u8>>| {
                 let headers = Lent::of((!headers.is_empty()).then_some(headers.as_bytes()));
-                let body = Lent::of(body.0.as_ref().map(|body| body.as_bytes().unwrap_or(&[])));
+                let body = Lent::of(body.as_ref().map(|body| body.as_bytes().unwrap_or(&[])));
                 open(
                     method.as_ptr(),
                     method.len() as u32,
