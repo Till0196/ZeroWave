@@ -106,7 +106,6 @@ fn busy(error: &rusqlite::Error) -> bool {
     )
 }
 
-/// ファイルに残さない番組表（検索と過去の番組はこれで引く）。
 /// 拡張説明を読む、番組表のファイルへの読み取り専用の接続と、読んだ物の控え（画面は毎フレーム読む）。
 struct ExtendedReader {
     path: std::path::PathBuf,
@@ -120,8 +119,6 @@ type ReadAt = (Key, Moment, u64);
 
 type Extended = Arc<[(String, String)]>;
 
-static READER: std::sync::Mutex<Option<ExtendedReader>> = std::sync::Mutex::new(None);
-
 /// 控えておく番組の数（画面に並ぶ詳細は数件）。
 const READ_KEPT: usize = 64;
 
@@ -133,67 +130,78 @@ fn pair(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String)> {
     Ok((row.get(0)?, row.get(1)?))
 }
 
-/// 拡張説明を読むファイル。保存している番組表のファイルを開いたときに決める。
-pub fn set_reader(path: Option<std::path::PathBuf>) {
-    let mut reader = READER.lock().unwrap_or_else(|e| e.into_inner());
-    *reader = path.map(|path| ExtendedReader {
-        path,
-        connection: None,
-        kept: std::collections::VecDeque::new(),
-    });
+/// 拡張説明を読む番組表のファイル。ファイルにだけ置いた拡張説明（[`super::Stored`]）が持ち、画面のスレッドから読む。
+#[derive(Clone)]
+pub struct ExtendedFile(Arc<std::sync::Mutex<ExtendedReader>>);
+
+impl std::fmt::Debug for ExtendedFile {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("ExtendedFile")
+    }
 }
 
-/// 番組表のファイルから拡張説明を読む。読めなければ空（控えないので、次に頼まれたときに読み直す）。
-pub fn read_extended(key: Key, start: Moment, digest: u64) -> Extended {
-    let mut reader = READER.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(reader) = reader.as_mut() else {
-        return Arc::from([]);
-    };
-    if let Some((_, pairs)) = reader
-        .kept
-        .iter()
-        .find(|(at, _)| *at == (key, start, digest))
-    {
-        return Arc::clone(pairs);
+impl ExtendedFile {
+    pub fn new(path: std::path::PathBuf) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(ExtendedReader {
+            path,
+            connection: None,
+            kept: std::collections::VecDeque::new(),
+        })))
     }
-    if reader.connection.is_none() {
-        reader.connection = Connection::open_with_flags(
-            &reader.path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .and_then(|connection| {
-            connection.busy_timeout(READ_WAIT)?;
-            Ok(connection)
-        })
-        .ok();
+
+    /// 読めなければ空（控えないので、次に頼まれたときに読み直す）。
+    pub fn read(&self, key: Key, start: Moment, digest: u64) -> Extended {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read(key, start, digest)
     }
-    let Some(connection) = reader.connection.as_ref() else {
-        return Arc::from([]);
-    };
-    let read: rusqlite::Result<Vec<(String, String)>> = connection
-        .prepare_cached(
-            "SELECT extended.head, extended.body FROM extended
-             JOIN programmes ON programmes.id = extended.programme
-             WHERE programmes.network = ?1 AND programmes.service = ?2 AND programmes.start = ?3
-             ORDER BY extended.position",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_map(params![key.network, key.service, start], pair)?
-                .collect()
-        });
-    match read {
-        Ok(pairs) => {
-            let pairs: Extended = Arc::from(pairs);
-            if reader.kept.len() >= READ_KEPT {
-                reader.kept.pop_front();
-            }
-            reader
-                .kept
-                .push_back(((key, start, digest), Arc::clone(&pairs)));
-            pairs
+}
+
+impl ExtendedReader {
+    fn read(&mut self, key: Key, start: Moment, digest: u64) -> Extended {
+        if let Some((_, pairs)) = self.kept.iter().find(|(at, _)| *at == (key, start, digest)) {
+            return Arc::clone(pairs);
         }
-        Err(_) => Arc::from([]),
+        if self.connection.is_none() {
+            self.connection = Connection::open_with_flags(
+                &self.path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .and_then(|connection| {
+                connection.busy_timeout(READ_WAIT)?;
+                Ok(connection)
+            })
+            .ok();
+        }
+        let Some(connection) = self.connection.as_ref() else {
+            return Arc::from([]);
+        };
+        let read: rusqlite::Result<Vec<(String, String)>> = connection
+            .prepare_cached(
+                "SELECT extended.head, extended.body FROM extended
+                 JOIN programmes ON programmes.id = extended.programme
+                 WHERE programmes.network = ?1 AND programmes.service = ?2 AND programmes.start = ?3
+                 ORDER BY extended.position",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![key.network, key.service, start], pair)?
+                    .collect()
+            });
+        match read {
+            Ok(pairs) => {
+                let pairs: Extended = Arc::from(pairs);
+                if self.kept.len() >= READ_KEPT {
+                    self.kept.pop_front();
+                }
+                self.kept
+                    .push_back(((key, start, digest), Arc::clone(&pairs)));
+                pairs
+            }
+            Err(_) => Arc::from([]),
+        }
     }
 }
 
@@ -246,6 +254,12 @@ pub fn save(
     keep_since: Moment,
 ) -> rusqlite::Result<Saved> {
     let mut saved = Saved::default();
+    // 全文検索の索引は書く・消すたびには併合しない（そのたびに併合すると保存が十倍遅い）。併合は [`merge`] で。
+    connection.execute(
+        "INSERT INTO search (search, rank) SELECT 'automerge', 0
+         WHERE NOT EXISTS (SELECT 1 FROM search_config WHERE k = 'automerge' AND v = 0)",
+        [],
+    )?;
     {
         let tx = connection.transaction()?;
         {
@@ -419,6 +433,24 @@ pub fn save(
     Ok(saved)
 }
 
+/// 全文検索の索引を [`SAVE_BATCH`] の間だけ併合する。残りは次の回に。
+pub fn merge(connection: &mut Connection) -> rusqlite::Result<()> {
+    let began = std::time::Instant::now();
+    let tx = connection.transaction()?;
+    while began.elapsed() < SAVE_BATCH {
+        let before = tx.total_changes();
+        tx.execute(
+            "INSERT INTO search (search, rank) VALUES ('merge', 256)",
+            [],
+        )?;
+        // 併合する物が無ければ変わるのは 1 行以下。
+        if tx.total_changes() - before < 2 {
+            break;
+        }
+    }
+    tx.commit()
+}
+
 struct Children<'c> {
     extended: rusqlite::Statement<'c>,
     genres: rusqlite::Statement<'c>,
@@ -521,11 +553,11 @@ fn digest_of(programme: &Programme, rating: Option<u8>, rest: &[u8]) -> i64 {
     hash as i64
 }
 
-/// `lazy` なら拡張説明はメモリーに読まない（番組表のファイルから読む：[`read_extended`]）。
+/// `lazy` なら拡張説明はメモリーに読まない（番組がその読み手でファイルから読む）。
 pub fn load_after(
     connection: &Connection,
     after: Moment,
-    lazy: bool,
+    lazy: Option<&ExtendedFile>,
 ) -> rusqlite::Result<(Guide, Known)> {
     let mut guide = Guide::new();
     let mut services = connection.prepare(
@@ -603,7 +635,7 @@ pub fn load_range(
         connection,
         "WHERE start < ?2 AND ends > ?1 AND ends <= ?3 ORDER BY network, service, start",
         params![from, until, before],
-        false,
+        None,
     )?
     .into_iter()
     .map(|(programme, _, _)| programme)
@@ -705,7 +737,7 @@ pub fn search(
         connection,
         &filter,
         rusqlite::params_from_iter(values.iter()),
-        false,
+        None,
     )?
     .into_iter()
     .map(|(programme, _, _)| programme)
@@ -728,12 +760,11 @@ pub fn count_by_network(
     rows.collect()
 }
 
-/// `lazy` なら拡張説明はメモリーに読まず、内容のハッシュだけ持つ（読むときは [`read_extended`]）。
 fn read_programmes(
     connection: &Connection,
     filter: &str,
     values: impl rusqlite::Params,
-    lazy: bool,
+    lazy: Option<&ExtendedFile>,
 ) -> rusqlite::Result<Vec<(Programme, i64, i64)>> {
     let mut extended = connection
         .prepare_cached("SELECT head, body FROM extended WHERE programme = ?1 ORDER BY position")?;
@@ -769,8 +800,13 @@ fn read_programmes(
         let pairs: Vec<(String, String)> = extended
             .query_map([id], pair)?
             .collect::<rusqlite::Result<_>>()?;
-        if lazy && !pairs.is_empty() {
-            programme.stored_extended = Some(super::extended_hash(&pairs));
+        if let Some(reader) = lazy
+            && !pairs.is_empty()
+        {
+            programme.stored_extended = Some(super::Stored {
+                digest: super::extended_hash(&pairs),
+                reader: reader.clone(),
+            });
         } else {
             programme.extended = pairs;
         }
@@ -1008,7 +1044,7 @@ mod tests {
         drop(connection);
 
         let connection = open(&dir.join("epg.sqlite")).unwrap();
-        let (back, known) = load_after(&connection, 0, false).unwrap();
+        let (back, known) = load_after(&connection, 0, None).unwrap();
         assert_eq!(known.len(), 2);
         assert_eq!(back.service(KEY).unwrap().name, "ゼロウェーブ総合");
         assert_eq!(back.service(KEY).unwrap().remote_key, Some(1));
@@ -1049,7 +1085,7 @@ mod tests {
                 dropped: 2
             }
         );
-        let (back, _) = load_after(&connection, 0, false).unwrap();
+        let (back, _) = load_after(&connection, 0, None).unwrap();
         assert_eq!(titles(&back), vec!["あと".to_owned()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1094,7 +1130,7 @@ mod tests {
         let dir = scratch();
         let mut connection = open(&dir.join("epg.sqlite")).unwrap();
         save(&mut connection, &a_guide(KEY), &mut Known::new(), 0, 0).unwrap();
-        let (back, known) = load_after(&connection, 3000, false).unwrap();
+        let (back, known) = load_after(&connection, 3000, None).unwrap();
         assert_eq!(titles(&back), vec!["つぎ".to_owned()]);
         assert_eq!(known.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1125,7 +1161,7 @@ mod tests {
                 dropped: 0
             }
         );
-        let (back, _) = load_after(&connection, 0, false).unwrap();
+        let (back, _) = load_after(&connection, 0, None).unwrap();
         assert_eq!(
             titles(&back),
             vec!["はじめ".to_owned(), "つぎ（改）".to_owned()]
@@ -1153,7 +1189,7 @@ mod tests {
         let past_titles: Vec<String> = past.iter().map(|p| p.title.clone()).collect();
         assert_eq!(past_titles, vec!["はじめ".to_owned()]);
         assert_eq!(past[0].extended.len(), 2);
-        let (now, _) = load_after(&connection, 3000, false).unwrap();
+        let (now, _) = load_after(&connection, 3000, None).unwrap();
         assert_eq!(titles(&now), vec!["あと".to_owned()]);
         let pruned = save(&mut connection, &later, &mut known, 3000, 2800).unwrap();
         assert_eq!(
@@ -1176,8 +1212,8 @@ mod tests {
         drop(first);
         let mut a = open(&path).unwrap();
         let mut b = open(&path).unwrap();
-        let (mut guide_a, mut known_a) = load_after(&a, 0, false).unwrap();
-        let (mut guide_b, mut known_b) = load_after(&b, 0, false).unwrap();
+        let (mut guide_a, mut known_a) = load_after(&a, 0, None).unwrap();
+        let (mut guide_b, mut known_b) = load_after(&b, 0, None).unwrap();
         guide_b.tell(programme(KEY, 2, 2800, "つぎ（延長）"));
         let other = Key {
             network: 4,
@@ -1194,7 +1230,7 @@ mod tests {
                 dropped: 0
             }
         );
-        let (back, _) = load_after(&a, 0, false).unwrap();
+        let (back, _) = load_after(&a, 0, None).unwrap();
         assert_eq!(
             titles(&back),
             vec!["はじめ（改）".to_owned(), "つぎ（延長）".to_owned()]
@@ -1221,7 +1257,8 @@ mod tests {
         connection
             .execute("UPDATE programmes SET digest = digest + 1", [])
             .unwrap();
-        let (mut loaded, mut known) = load_after(&connection, 0, true).unwrap();
+        let reader = ExtendedFile::new(path.clone());
+        let (mut loaded, mut known) = load_after(&connection, 0, Some(&reader)).unwrap();
         let written: Vec<(At, i64)> = {
             let mut read = connection
                 .prepare("SELECT network, service, start, digest FROM programmes")
@@ -1247,8 +1284,8 @@ mod tests {
             0,
             "直したので保存で書き直さない"
         );
-        loaded.strip_extended();
-        let (again, _) = load_after(&connection, 0, false).unwrap();
+        loaded.strip_extended(&reader);
+        let (again, _) = load_after(&connection, 0, None).unwrap();
         assert_eq!(again.programme_count(), 20);
         assert!(
             again
@@ -1264,6 +1301,7 @@ mod tests {
         let dir = scratch();
         let path = dir.join("epg.sqlite");
         let mut connection = open(&path).unwrap();
+        let reader = ExtendedFile::new(path.clone());
         let pairs = vec![("出演".to_owned(), "山田太郎".to_owned())];
         let mut drama = programme(KEY, 2, 2800, "連続ドラマ");
         drama.extended = pairs.clone();
@@ -1271,14 +1309,14 @@ mod tests {
         guide.tell(drama.clone());
         let mut known = Known::new();
         save(&mut connection, &guide, &mut known, 0, 0).unwrap();
-        assert_eq!(guide.strip_extended(), 1);
+        assert_eq!(guide.strip_extended(&reader), 1);
         let held = |guide: &Guide| guide.programmes(KEY).next().unwrap().clone();
         assert!(
             held(&guide).extended.is_empty(),
             "保存した物はメモリーから外す"
         );
         assert_eq!(
-            held(&guide).stored_extended,
+            held(&guide).stored_extended.map(|stored| stored.digest),
             Some(super::super::extended_hash(&pairs))
         );
         assert_eq!(
@@ -1314,12 +1352,11 @@ mod tests {
             .map(|p| p.title)
             .collect();
         assert_eq!(found, vec!["連続ドラマ（再）".to_owned()]);
-        let (full, _) = load_after(&connection, 0, false).unwrap();
+        let (full, _) = load_after(&connection, 0, None).unwrap();
         assert_eq!(full.programmes(KEY).next().unwrap().extended, pairs);
-        let (lazy, _) = load_after(&connection, 0, true).unwrap();
+        let (lazy, _) = load_after(&connection, 0, Some(&reader)).unwrap();
         let lazy = lazy.programmes(KEY).next().unwrap().clone();
         assert!(lazy.extended.is_empty());
-        set_reader(Some(path.clone()));
         assert_eq!(&*super::super::extended_of(&lazy), pairs.as_slice());
         // 違う内容が届けば、メモリーに置いて書き直す。
         let mut rewritten = drama;
@@ -1328,13 +1365,12 @@ mod tests {
         guide.tell(rewritten.clone());
         assert_eq!(held(&guide).extended, rewritten.extended);
         save(&mut connection, &guide, &mut known, 0, 0).unwrap();
-        guide.strip_extended();
+        guide.strip_extended(&reader);
         assert_eq!(
             &*super::super::extended_of(&held(&guide)),
             rewritten.extended.as_slice(),
             "書き直した内容を読む（前の内容の控えは使わない）"
         );
-        set_reader(None);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1540,7 +1576,7 @@ mod tests {
         let mut connection = open(&path).unwrap();
         assert!(dir.join("epg.sqlite.unreadable").exists());
         save(&mut connection, &a_guide(KEY), &mut Known::new(), 0, 0).unwrap();
-        let (back, _) = load_after(&connection, 0, false).unwrap();
+        let (back, _) = load_after(&connection, 0, None).unwrap();
         assert_eq!(titles(&back).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }

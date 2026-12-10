@@ -24,9 +24,9 @@ const MOST_FOUND: usize = 500;
 
 struct Store {
     path: Option<PathBuf>,
-    /// 番組をファイルに書いている（拡張説明をメモリーから外してよい）。
+    /// 番組をファイルに書いているときの、拡張説明の読み手（拡張説明をメモリーから外してよい）。
     #[cfg(feature = "epg-db")]
-    file: bool,
+    reader: Option<super::db::ExtendedFile>,
     #[cfg(feature = "epg-db")]
     connection: Option<rusqlite::Connection>,
     #[cfg(feature = "epg-db")]
@@ -81,13 +81,13 @@ impl Store {
             },
             (None, _) => None,
         };
-        let file = keep && path.is_some() && connection.is_some();
-        if file {
-            super::db::set_reader(path.clone());
-        }
+        let reader = path
+            .clone()
+            .filter(|_| keep && connection.is_some())
+            .map(super::db::ExtendedFile::new);
         Self {
             path,
-            file,
+            reader,
             connection,
             known: super::db::Known::new(),
         }
@@ -98,7 +98,7 @@ impl Store {
             return Guide::new();
         };
         // 拡張説明はメモリーに読まない（画面がファイルから読む）。メモリーにだけ置くときは全部読む。
-        let mut guide = match super::db::load_after(connection, after, self.file) {
+        let mut guide = match super::db::load_after(connection, after, self.reader.as_ref()) {
             Ok((guide, known)) => {
                 self.known = known;
                 guide
@@ -119,6 +119,18 @@ impl Store {
         guide
     }
 
+    fn merge(&mut self) {
+        let (Some(path), Some(connection)) = (&self.path, &mut self.connection) else {
+            return;
+        };
+        if let Err(error) = super::db::merge(connection) {
+            tracing::warn!(
+                "番組表の検索の索引を併合できない {}: {error}",
+                path.display()
+            );
+        }
+    }
+
     /// 保存し、ファイルに書けたら拡張説明をメモリーから外す（画面はファイルから読む）。
     fn save(&mut self, guide: &mut Guide, kept_from: Moment) {
         let (Some(path), Some(connection)) = (&self.path, &mut self.connection) else {
@@ -136,8 +148,8 @@ impl Store {
                         began.elapsed().as_millis()
                     );
                 }
-                if self.file {
-                    guide.strip_extended();
+                if let Some(reader) = &self.reader {
+                    guide.strip_extended(reader);
                 }
             }
             Err(error) => tracing::warn!("番組表を保存できない {}: {error}", path.display()),
@@ -186,6 +198,7 @@ impl Store {
         guide
     }
     fn save(&mut self, _: &mut Guide, _: Moment) {}
+    fn merge(&mut self) {}
     fn past(&self, _: Moment, _: Moment, _: Moment) -> Vec<Programme> {
         Vec::new()
     }
@@ -474,6 +487,8 @@ pub fn keeping(
             dirty = false;
             store.save(&mut master, kept_from);
             store.save_logos(&master);
+            // 検索の前や終わるときの保存では併合しない（待たせる・終わりの期限を使う）。
+            store.merge();
         }
         if let Some(query) = query {
             // 検索の前に保存する（届いたばかりの番組も検索できるように）。

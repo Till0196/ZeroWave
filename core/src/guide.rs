@@ -501,6 +501,23 @@ impl Genre {
     }
 }
 
+/// 番組表のファイルにだけ置いた拡張説明。比べるのは内容のハッシュ（[`extended_hash`]）だけで、
+/// 同じ内容がまた届いてもメモリーへ戻さない。
+#[derive(Debug, Clone)]
+pub struct Stored {
+    pub digest: u64,
+    #[cfg(feature = "epg-db")]
+    pub reader: db::ExtendedFile,
+}
+
+impl PartialEq for Stored {
+    fn eq(&self, other: &Self) -> bool {
+        self.digest == other.digest
+    }
+}
+
+impl Eq for Stored {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Programme {
     pub service: u16,
@@ -512,9 +529,8 @@ pub struct Programme {
     pub detail: String,
     /// 読むときは [`extended_of`]：番組表のファイルに保存した物はメモリーから外す（[`Self::stored_extended`]）。
     pub extended: Vec<(String, String)>,
-    /// 拡張説明を番組表のファイルにだけ置いている（メモリーの `extended` は空）。値は内容のハッシュ
-    /// （[`extended_hash`]）で、同じ内容がまた届いてもメモリーへ戻さない。
-    pub stored_extended: Option<u64>,
+    /// 拡張説明を番組表のファイルにだけ置いている（メモリーの `extended` は空）。
+    pub stored_extended: Option<Stored>,
     pub genres: Vec<Genre>,
     pub video: Option<Picture>,
     pub audios: Vec<Component>,
@@ -747,9 +763,11 @@ impl Programme {
     }
 
     /// 届いた拡張説明に替える。ファイルにある物と同じなら替えない（メモリーへ戻して写すことになる）。
-    fn take_extended(&mut self, told: Vec<(String, String)>, stored: Option<u64>) {
+    fn take_extended(&mut self, told: Vec<(String, String)>, stored: Option<Stored>) {
         if !told.is_empty() {
-            if self.stored_extended != Some(extended_hash(&told)) {
+            if self.stored_extended.as_ref().map(|stored| stored.digest)
+                != Some(extended_hash(&told))
+            {
                 self.extended = told;
                 self.stored_extended = None;
             }
@@ -762,7 +780,8 @@ impl Programme {
     /// 拡張説明の内容のハッシュ。ファイルにあるかどうかに関わらず同じ値。
     pub fn extended_digest(&self) -> u64 {
         self.stored_extended
-            .unwrap_or_else(|| extended_hash(&self.extended))
+            .as_ref()
+            .map_or_else(|| extended_hash(&self.extended), |stored| stored.digest)
     }
 
     pub fn at(&self, moment: Moment) -> bool {
@@ -1373,7 +1392,8 @@ impl Guide {
     }
 
     /// 拡張説明をメモリーから外し、ファイルにだけ置く（保存し終えた番組表だけ）。外した番組の数。
-    pub fn strip_extended(&mut self) -> usize {
+    #[cfg(feature = "epg-db")]
+    pub fn strip_extended(&mut self, reader: &db::ExtendedFile) -> usize {
         let mut stripped = 0;
         for by_time in self.programmes.values_mut() {
             let holds =
@@ -1383,7 +1403,10 @@ impl Guide {
             }
             for programme in Arc::make_mut(by_time).values_mut() {
                 if holds(programme) {
-                    programme.stored_extended = Some(extended_hash(&programme.extended));
+                    programme.stored_extended = Some(Stored {
+                        digest: extended_hash(&programme.extended),
+                        reader: reader.clone(),
+                    });
                     programme.extended = Vec::new();
                     stripped += 1;
                 }
@@ -1448,10 +1471,15 @@ pub fn extended_hash(pairs: &[(String, String)]) -> u64 {
 pub fn extended_of(programme: &Programme) -> std::borrow::Cow<'_, [(String, String)]> {
     #[cfg(feature = "epg-db")]
     if programme.extended.is_empty()
-        && let Some(digest) = programme.stored_extended
+        && let Some(stored) = &programme.stored_extended
         && let Some(start) = programme.start
     {
-        return std::borrow::Cow::Owned(db::read_extended(programme.key(), start, digest).to_vec());
+        return std::borrow::Cow::Owned(
+            stored
+                .reader
+                .read(programme.key(), start, stored.digest)
+                .to_vec(),
+        );
     }
     std::borrow::Cow::Borrowed(&programme.extended)
 }
