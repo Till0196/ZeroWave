@@ -126,8 +126,7 @@ impl Player {
             read_bytes: Arc::new(AtomicU64::new(0)),
             hold: Arc::new(AtomicU32::new(HOLD_MS)),
             pile_most: PILE_MOST,
-            read_stamp: Arc::new(AtomicI64::new(i64::MIN)),
-            read_stamp_first: Arc::new(AtomicI64::new(i64::MIN)),
+            read_stamp: Stamped::default(),
             dropped_access: Arc::new(AtomicU64::new(0)),
             newest_access: Arc::new(AtomicU64::new(0)),
             oldest_access: Arc::new(AtomicU64::new(0)),
@@ -200,8 +199,7 @@ impl Player {
         self.last_tables = Tables::default();
         self.told += 1;
         self.read_bytes = Arc::new(AtomicU64::new(0));
-        self.read_stamp = Arc::new(AtomicI64::new(i64::MIN));
-        self.read_stamp_first = Arc::new(AtomicI64::new(i64::MIN));
+        self.read_stamp = Stamped::default();
         self.dropped_access = Arc::new(AtomicU64::new(0));
         self.newest_access = Arc::new(AtomicU64::new(0));
         self.oldest_access = Arc::new(AtomicU64::new(0));
@@ -275,7 +273,7 @@ impl Player {
 
     pub fn leave_recording(&mut self) {
         self.recording = None;
-        if self.paused || self.buffering {
+        if self.halted() {
             self.paused = false;
             self.buffering = false;
             self.tell_sound(Say::Pause(false));
@@ -368,19 +366,6 @@ impl Player {
         true
     }
 
-    /// 読み取りスレッドが見た伝送路の時刻を、再生の時計の基準で返す。
-    fn stamped_now(&self) -> Option<i64> {
-        let latest = self.read_stamp.load(Ordering::Relaxed);
-        let first = self.read_stamp_first.load(Ordering::Relaxed);
-        if latest == i64::MIN || first == i64::MIN {
-            return None;
-        }
-        Some(match self.container {
-            Container::Ts => latest,
-            Container::Tlv => latest - first,
-        })
-    }
-
     pub fn progress(&self) -> Option<Progress> {
         let recording = self.recording.as_ref()?;
         let span = recording.span?;
@@ -391,7 +376,7 @@ impl Player {
         // 時計がまだ無ければ伝送路の時刻、それも無ければ開いた位置。
         let now = self
             .now()
-            .or_else(|| self.stamped_now())
+            .or_else(|| self.read_stamp.now(self.container))
             .unwrap_or(match self.container {
                 Container::Ts => recording.opened_at,
                 Container::Tlv => 0,
@@ -433,6 +418,11 @@ impl Player {
         self.buffering
     }
 
+    /// 一時停止か読み込み待ちで、再生が止まっている。
+    pub fn halted(&self) -> bool {
+        self.paused || self.buffering
+    }
+
     /// 録画の読み込みが詰まったら一時停止し、追いついたら再開する。追っかけ再生の末尾では止めない。
     pub(super) fn watch_reading(&mut self) {
         let lead = self.reading_lead();
@@ -452,11 +442,8 @@ impl Player {
     }
 
     fn reading_lead(&self) -> Option<i64> {
-        let now = self.now()?;
-        match self.newest_sound.load(Ordering::Relaxed) {
-            0 => self.stamped_now().map(|read| read - now),
-            newest => Some(newest as i64 - now),
-        }
+        let read = self.read_stamp.reached(self.container, &self.newest_sound);
+        Some(read? - self.now()?)
     }
 
     fn set_buffering(&mut self, buffering: bool) {
@@ -559,6 +546,17 @@ impl Player {
 
     pub fn pace(&self) -> f64 {
         self.pace
+    }
+
+    /// 放送の時刻が進む速さ。録画が止まっている間は 0。
+    pub fn rate(&self) -> f64 {
+        if self.recording.is_none() {
+            1.0
+        } else if self.halted() {
+            0.0
+        } else {
+            self.pace
+        }
     }
 
     /// 録画のこの位置（0〜1）から読み直す。
@@ -710,10 +708,7 @@ impl Player {
         self.carry = Wanted::default();
         self.asking = Some(asking);
         let bytes = Arc::clone(&self.read_bytes);
-        let stamped = Stamped {
-            latest: Arc::clone(&self.read_stamp),
-            first: Arc::clone(&self.read_stamp_first),
-        };
+        let stamped = self.read_stamp.clone();
         let dropped = Arc::clone(&self.dropped_access);
         let newest = Arc::clone(&self.newest_access);
         let newest_sound = Arc::clone(&self.newest_sound);

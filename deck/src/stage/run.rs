@@ -329,21 +329,20 @@ impl Stage {
         {
             self.told_broadcast = Some(broadcast);
         }
-        let paused =
-            self.player.is_recording() && (self.player.paused() || self.player.buffering());
-        if self.told_paused != paused
-            && self.broadcast.try_send(ToBroadcast::Paused(paused)).is_ok()
-        {
-            self.told_paused = paused;
-        }
+        let rate = self.player.rate();
         if let Some(clock) = tables.clock
-            && self.told_clock != Some(clock)
-        {
-            self.told_clock = Some(clock);
-            let _ = self
+            && self.told_clock != Some((clock, rate))
+            && self
                 .broadcast
-                // 放送から入った再生モードでも `live` は残っている。
-                .try_send(ToBroadcast::Clock(unix(clock), self.player.is_recording()));
+                .try_send(ToBroadcast::Clock {
+                    unix: unix(clock),
+                    // 放送から入った再生モードでも `live` は残っている。
+                    recorded: self.player.is_recording(),
+                    rate,
+                })
+                .is_ok()
+        {
+            self.told_clock = Some((clock, rate));
             let _ = self.guide_to.send(ToGuide::Clock(Some(clock)));
         }
         if self.wants_info && self.asked_info.elapsed() >= TABLES_EVERY {

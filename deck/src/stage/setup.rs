@@ -49,7 +49,6 @@ impl Stage {
             vsync: super::vsync::Vsync::default(),
             told_broadcast: None,
             told_clock: None,
-            told_paused: false,
             told_scene: None,
             status: Status::default(),
             wants_guide: false,

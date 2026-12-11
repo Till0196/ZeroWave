@@ -209,16 +209,7 @@ pub enum Node {
     Space {
         height: f32,
     },
-    /// ページの残りの高さを埋めて `nodes` だけを別にスクロールし、`foot` はスクロールせず下に固定する。
-    /// これより上の項目は止まったままで、ページ自体はスクロールしない。ページの最後に置く。
-    /// `follow` が真なら、いちばん下を見ている間は、項目が増えるとその下まで送る。
-    Scroll {
-        nodes: Vec<Node>,
-        #[serde(default)]
-        foot: Vec<Node>,
-        #[serde(default)]
-        follow: bool,
-    },
+    Scroll(Scroll),
     /// 選ぶと `id` のイベントが `value` に選んだ項目の識別子で届く。
     Segments {
         id: String,
@@ -294,14 +285,7 @@ pub enum Inline {
         #[serde(default)]
         width: f32,
     },
-    Input {
-        id: String,
-        value: String,
-        #[serde(default)]
-        width: f32,
-        #[serde(default)]
-        hint: String,
-    },
+    Input(Input),
     /// 押すと `value` にチップの識別子、`removable` の × で `remove:<識別子>`。
     Chips {
         id: String,
@@ -330,6 +314,77 @@ pub enum Tone {
     Good,
     Warn,
     Bad,
+}
+
+/// ページの残りの高さを埋めて `nodes` だけを別にスクロールし、`foot` はスクロールせず下に固定する。
+/// これより上の項目は止まったままで、ページ自体はスクロールしない。ページの最後に置く。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Scroll {
+    pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub foot: Vec<Node>,
+    /// いちばん下を見ている間は、項目が増えるとその下まで送る。
+    #[serde(default)]
+    pub follow: bool,
+}
+
+impl Scroll {
+    pub fn new(nodes: Vec<Node>) -> Self {
+        Self {
+            nodes,
+            ..Self::default()
+        }
+    }
+
+    pub fn foot(mut self, foot: Vec<Node>) -> Self {
+        self.foot = foot;
+        self
+    }
+
+    pub fn follow(mut self, follow: bool) -> Self {
+        self.follow = follow;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Input {
+    pub id: String,
+    pub value: String,
+    #[serde(default)]
+    pub width: f32,
+    #[serde(default)]
+    pub hint: String,
+    /// Enter で確定した後も、フォーカスを欄に残す。中身はプラグインが次に返した `value` になる。
+    #[serde(default)]
+    pub keep_focus: bool,
+}
+
+impl Input {
+    pub fn new(id: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            value: value.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+
+    pub fn keep_focus(mut self, keep_focus: bool) -> Self {
+        self.keep_focus = keep_focus;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -466,6 +521,7 @@ impl Cell {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Event {
     pub id: String,
     #[serde(default)]
@@ -473,6 +529,21 @@ pub struct Event {
     /// [`Inline::Input`] を Enter で確定した。ほかへフォーカスを移して確定したときは偽。
     #[serde(default)]
     pub entered: bool,
+}
+
+impl Event {
+    pub fn new(id: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            value: value.into(),
+            entered: false,
+        }
+    }
+
+    pub fn entered(mut self, entered: bool) -> Self {
+        self.entered = entered;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -684,11 +755,22 @@ mod tests {
                  "foot":[{"kind":"buttons","buttons":[]}],"follow":true}"#,
         )
         .unwrap();
-        assert!(
-            matches!(&node, Node::Scroll { nodes, foot, follow: true } if nodes.len() == 1 && foot.len() == 1)
+        let buttons = Node::Buttons {
+            buttons: Vec::new(),
+            right: false,
+        };
+        assert_eq!(
+            node,
+            Node::Scroll(
+                Scroll::new(vec![Node::Space { height: 4.0 }])
+                    .foot(vec![buttons])
+                    .follow(true)
+            )
         );
         let bare: Node = from_json(br#"{"kind":"scroll","nodes":[]}"#).unwrap();
-        assert!(matches!(bare, Node::Scroll { foot, follow: false, .. } if foot.is_empty()));
+        assert_eq!(bare, Node::Scroll(Scroll::default()));
+        let input: Inline = from_json(br#"{"kind":"input","id":"a","value":"b"}"#).unwrap();
+        assert_eq!(input, Inline::Input(Input::new("a", "b")));
     }
 
     #[test]

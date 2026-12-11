@@ -4,7 +4,7 @@
 //! プラグインのページ（`ui` hook、[`zwsdk::ui::Page`]）を、設定ウィンドウのウィジェットで表示する別ウィンドウ。
 
 use egui::{Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
-use zwsdk::ui::{Cell, Event, Inline, Node, Tone};
+use zwsdk::ui::{Cell, Event, Inline, Input, Node, Scroll, Tone};
 
 use super::fill::{Fill, TRACK};
 use super::form::Label;
@@ -89,11 +89,7 @@ fn render(
                 *form.at += height;
                 None
             }
-            Node::Scroll {
-                nodes,
-                foot,
-                follow,
-            } => scroll(form, scope, index, nodes, foot, *follow, bound),
+            Node::Scroll(part) => scroll(form, scope, index, part, bound),
             Node::Segments { id, options, value } => {
                 plugin_bound::segments(form, scope, id, options, value)
             }
@@ -193,11 +189,7 @@ fn toggle(
         galley,
         colour,
     );
-    clicked.then(|| Event {
-        id: id.to_owned(),
-        value: (!on).to_string(),
-        ..Event::default()
-    })
+    clicked.then(|| Event::new(id, (!on).to_string()))
 }
 
 fn tick_box(form: &Form<'_, '_>, rect: Rect, on: bool) {
@@ -278,20 +270,11 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                     &choices,
                 );
                 x = rect.right() + 8.0;
-                (now != *value).then(|| Event {
-                    id: id.clone(),
-                    value: now,
-                    ..Event::default()
-                })
+                (now != *value).then(|| Event::new(id, now))
             }
-            Inline::Input {
-                id,
-                value,
-                width,
-                hint,
-            } => {
-                let width = if *width > 0.0 {
-                    *width
+            Inline::Input(field) => {
+                let width = if field.width > 0.0 {
+                    field.width
                 } else {
                     skin::SELECT_WIDTH
                 };
@@ -300,7 +283,7 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                     vec2(width.min(right - x), skin::SELECT_HEIGHT),
                 );
                 x = rect.right() + 8.0;
-                input(form, scope, id, value, hint, rect)
+                input(form, scope, field, rect)
             }
             Inline::Chips {
                 id,
@@ -319,11 +302,7 @@ fn line(form: &mut Form<'_, '_>, scope: &str, label: &str, items: &[Inline]) -> 
                 let width = text_width(form, &button.label, skin::TEXT_SIZE) + 24.0;
                 let rect = Rect::from_min_size(pos2(x, middle - 12.0), vec2(width.max(28.0), 24.0));
                 x = rect.right() + 6.0;
-                button_at(form, scope, rect, button).then(|| Event {
-                    id: button.id.clone(),
-                    value: String::new(),
-                    ..Event::default()
-                })
+                button_at(form, scope, rect, button).then(|| Event::new(&button.id, ""))
             }
         };
         if said.is_none() {
@@ -339,7 +318,7 @@ fn trailing_width(form: &Form<'_, '_>, items: &[Inline]) -> f32 {
         .iter()
         .map(|item| match item {
             Inline::Text { text, .. } => text_width(form, text, skin::TEXT_SIZE) + 8.0,
-            Inline::Choice { width, .. } | Inline::Input { width, .. } => {
+            Inline::Choice { width, .. } | Inline::Input(Input { width, .. }) => {
                 (if *width > 0.0 {
                     *width
                 } else {
@@ -355,14 +334,8 @@ fn trailing_width(form: &Form<'_, '_>, items: &[Inline]) -> f32 {
 }
 
 /// 書き込む欄。一文字ごとに返すと入力の途中で中身が入れ替わるので、書き終えたらイベントにする。
-fn input(
-    form: &mut Form<'_, '_>,
-    scope: &str,
-    id: &str,
-    value: &str,
-    hint: &str,
-    frame: Rect,
-) -> Option<Event> {
+fn input(form: &mut Form<'_, '_>, scope: &str, field: &Input, frame: Rect) -> Option<Event> {
+    let (id, value) = (field.id.as_str(), field.value.as_str());
     let look = form.look;
     let painter = form.ui.painter();
     painter.rect_filled(frame, skin::SELECT_ROUNDING, look.select_fill);
@@ -389,7 +362,7 @@ fn input(
         egui::TextEdit::singleline(&mut buffer)
             .id(edit_id)
             .frame(egui::Frame::NONE)
-            .hint_text(hint)
+            .hint_text(&field.hint)
             .desired_width(f32::INFINITY)
             .font(font)
             .text_color(look.text),
@@ -400,12 +373,11 @@ fn input(
     if response.lost_focus() {
         ctx.data_mut(|data| data.remove::<String>(buffer_id));
         let entered = inner.input(|input| input.key_pressed(egui::Key::Enter));
+        if entered && field.keep_focus {
+            response.request_focus();
+        }
         if entered || buffer != value {
-            return Some(Event {
-                id: id.to_owned(),
-                value: buffer,
-                entered,
-            });
+            return Some(Event::new(id, buffer).entered(entered));
         }
     }
     None
@@ -471,15 +443,12 @@ fn chips_at(
                 && response
                     .interact_pointer_pos()
                     .is_some_and(|p| p.x > rect.right() - 18.0);
-            said = Some(Event {
-                id: id.to_owned(),
-                value: if on_cross {
-                    format!("remove:{}", chip.id)
-                } else {
-                    chip.id.clone()
-                },
-                ..Event::default()
-            });
+            let value = if on_cross {
+                format!("remove:{}", chip.id)
+            } else {
+                chip.id.clone()
+            };
+            said = Some(Event::new(id, value));
         }
         if removable {
             icons::paint_at(
@@ -545,11 +514,7 @@ fn buttons_at(
     for (button, width) in buttons.iter().zip(widths) {
         let rect = Rect::from_min_size(pos2(x, row.top()), vec2(width, row.height()));
         if button_at(form, scope, rect, button) {
-            picked = Some(Event {
-                id: button.id.clone(),
-                value: String::new(),
-                ..Event::default()
-            });
+            picked = Some(Event::new(&button.id, ""));
         }
         x = rect.right() + 6.0;
     }
@@ -713,11 +678,7 @@ fn table(
             }
         }
         if response.clicked() {
-            picked = Some(Event {
-                id: id.to_owned(),
-                value: row.id.clone(),
-                ..Event::default()
-            });
+            picked = Some(Event::new(id, &row.id));
         }
         let dim = |colour: Color32| {
             if row.dim {
@@ -847,11 +808,7 @@ fn table(
                         )
                         .clicked();
                     tick_box(form, tick, *on);
-                    clicked.then(|| Event {
-                        id: id.clone(),
-                        value: (!*on).to_string(),
-                        ..Event::default()
-                    })
+                    clicked.then(|| Event::new(id, (!*on).to_string()))
                 }
                 Cell::Choice { id, options, value } => {
                     let select = Rect::from_min_size(
@@ -872,11 +829,7 @@ fn table(
                         &mut now,
                         &choices,
                     );
-                    (now != *value).then(|| Event {
-                        id: id.clone(),
-                        value: now,
-                        ..Event::default()
-                    })
+                    (now != *value).then(|| Event::new(id, now))
                 }
                 Cell::Buttons { buttons } => {
                     let row_rect = Rect::from_min_max(
@@ -913,12 +866,9 @@ const LEAD: f32 = 2.0;
 
 /// 左右を別々にスクロールする [`Node::Columns`] か [`Node::Scroll`] があれば、ページ自体はスクロールしない。
 fn fills(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| {
-        matches!(
-            node,
-            Node::Columns { scroll: true, .. } | Node::Scroll { .. }
-        )
-    })
+    nodes
+        .iter()
+        .any(|node| matches!(node, Node::Columns { scroll: true, .. } | Node::Scroll(_)))
 }
 
 /// 列ごとの、スクロールする項目と下に固定する項目。
@@ -984,15 +934,13 @@ fn scroll(
     form: &mut Form<'_, '_>,
     scope: &str,
     index: usize,
-    nodes: &[Node],
-    foot: &[Node],
-    follow: bool,
+    part: &Scroll,
     bound: &mut Bound<'_>,
 ) -> Option<Event> {
     let x = (form.body.left(), form.body.right());
-    let fill = Fill::begin(form, ("plugin", scope, index), x).following(follow);
+    let fill = Fill::begin(form, ("plugin", scope, index), x).following(part.follow);
     let span = (x.0, x.1 - skin::PAD + TRACK);
-    filled(form, &fill, span, nodes, foot, scope, bound)
+    filled(form, &fill, span, &part.nodes, &part.foot, scope, bound)
 }
 
 fn filled(
@@ -1081,11 +1029,7 @@ pub fn show_window(
                 },
             );
             if response.clicked() && !chosen {
-                said = Some(Event {
-                    id: String::from("tab"),
-                    value: tab.clone(),
-                    ..Event::default()
-                });
+                said = Some(Event::new("tab", tab));
             }
             x = rect.right() + 4.0;
         }
@@ -1324,9 +1268,10 @@ mod tests {
     }
 
     /// 「前」の入った欄にフレームごとの操作を与えて、届いたイベントの中身と `entered`。
-    fn said(frames: Vec<Vec<egui::Event>>) -> Vec<(String, bool)> {
+    fn said(keep_focus: bool, frames: Vec<Vec<egui::Event>>) -> Vec<(String, bool)> {
         let context = egui::Context::default();
         let look = crate::ui::theme::settings::skin(crate::ui::theme::Mode::Dark);
+        let field = Input::new("say", "前").keep_focus(keep_focus);
         let mut said = Vec::new();
         for events in std::iter::once(Vec::new())
             .chain(frames)
@@ -1340,7 +1285,7 @@ mod tests {
             let _ = context.run_ui(input, |ui| {
                 let mut at = 0.0;
                 let mut form = Form::new(ui, &look, FIELD, &mut at);
-                if let Some(event) = super::input(&mut form, "page", "say", "前", "", FIELD) {
+                if let Some(event) = super::input(&mut form, "page", &field, FIELD) {
                     said.push((event.value, event.entered));
                 }
             });
@@ -1353,21 +1298,33 @@ mod tests {
         let field = || click(FIELD.center());
         let typed = || vec![egui::Event::Text(String::from("後"))];
         let away = || click(pos2(300.0, 200.0));
-        let entered = said(vec![field(), typed(), enter()]);
+        let entered = said(false, vec![field(), typed(), enter()]);
         assert!(
             matches!(&entered[..], [(value, true)] if value.contains('後')),
             "{entered:?}"
         );
-        let left = said(vec![field(), typed(), away()]);
+        let left = said(false, vec![field(), typed(), away()]);
         assert!(
             matches!(&left[..], [(value, false)] if value.contains('後')),
             "{left:?}"
         );
         assert_eq!(
-            said(vec![field(), enter()]),
+            said(false, vec![field(), enter()]),
             [(String::from("前"), true)],
             "変えていなくても Enter は届く"
         );
-        assert!(said(vec![field(), away()]).is_empty());
+        assert!(said(false, vec![field(), away()]).is_empty());
+    }
+
+    #[test]
+    fn the_field_can_be_kept_after_enter() {
+        let typed = || vec![egui::Event::Text(String::from("後"))];
+        let frames = || vec![click(FIELD.center()), typed(), enter(), typed(), enter()];
+        assert_eq!(said(false, frames()).len(), 1);
+        let kept = said(true, frames());
+        assert!(
+            matches!(&kept[..], [(first, true), (second, true)] if first == second),
+            "確定するたびに中身は `value` に戻る: {kept:?}"
+        );
     }
 }

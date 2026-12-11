@@ -320,11 +320,7 @@ pub(super) fn segments(
             },
         );
         if response.clicked() && !chosen {
-            said = Some(Event {
-                id: id.to_owned(),
-                value: option.clone(),
-                ..Event::default()
-            });
+            said = Some(Event::new(id, option));
         }
     }
     said

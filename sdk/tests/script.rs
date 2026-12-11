@@ -357,11 +357,7 @@ fn a_script_fills_a_panel() {
         }
     };
     assert_eq!(text(&mut ui), "now ニュース 0");
-    let event = Event {
-        id: String::from("go"),
-        value: String::new(),
-        ..Event::default()
-    };
+    let event = Event::new("go", "");
     assert!(ui.event("now", &ctx, &event).expect("返事").close);
     assert_eq!(text(&mut ui), "now ニュース 1");
     assert_eq!(*notices.lock().unwrap(), ["押した go"]);

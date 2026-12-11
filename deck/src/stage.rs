@@ -345,9 +345,8 @@ pub struct Stage {
     present: zwcore::layers::Present,
     vsync: vsync::Vsync,
     told_broadcast: Option<zwsdk::layer::Broadcast>,
-    told_clock: Option<zwcore::guide::Moment>,
-    /// レイヤーに録画の再生が止まっていると伝えたか（[`zwsdk::layer::Message::Paused`]）。
-    told_paused: bool,
+    /// 伝えた放送の時刻と、それが進む速さ。
+    told_clock: Option<(zwcore::guide::Moment, f64)>,
     told_scene: Option<SceneMark>,
     status: Status,
     wants_guide: bool,

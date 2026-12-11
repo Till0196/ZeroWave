@@ -90,7 +90,8 @@ export interface Badge {
 export type Inline =
   | { kind: "text"; text: string; tone?: Tone }
   | { kind: "choice"; id: string; options: [string, string][]; value: string; width?: number }
-  | { kind: "input"; id: string; value: string; width?: number; hint?: string }
+  /** `keep_focus` なら、Enter で確定した後もフォーカスを欄に残す。中身は次に返した `value` になる。 */
+  | { kind: "input"; id: string; value: string; width?: number; hint?: string; keep_focus?: boolean }
   /** 押すと `value` にチップの識別子、`removable` の × で `remove:<識別子>`。 */
   | { kind: "chips"; id: string; chips: Chip[]; removable?: boolean }
   | ({ kind: "button" } & Button);
@@ -134,6 +135,7 @@ export type Node =
   /**
    * ページの残りの高さを埋めて `nodes` だけを別にスクロールし、`foot` はスクロールせず下に固定する。
    * これより上の項目は止まったままで、ページ自体はスクロールしない。ページの最後に置く。
+   * `follow` なら、いちばん下を見ている間は、項目が増えるとその下まで送る。
    */
   | { kind: "scroll"; nodes: Node[]; foot?: Node[]; follow?: boolean }
   /** 選ぶと `id` のイベントが `value` に選んだ項目の識別子で届く。 */

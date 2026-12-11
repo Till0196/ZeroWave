@@ -280,7 +280,7 @@ impl Hooks {
         }
     }
 
-    pub(super) fn cancel_build(&mut self) {
+    fn cancel_build(&mut self) {
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -291,14 +291,18 @@ impl Hooks {
         }
     }
 
-    fn rebuild(&mut self, ctx: &Ctx<'_>) {
-        self.program_seen = self.program.clone();
+    pub(super) fn abandon(&mut self) {
         self.cancel_build();
         for stage in self.deinterlace.iter_mut().chain(&mut self.picture) {
             if let Some(marker) = stage.marker.take() {
                 marker.clear();
             }
         }
+    }
+
+    fn rebuild(&mut self, ctx: &Ctx<'_>) {
+        self.program_seen = self.program.clone();
+        self.abandon();
         self.deinterlace = None;
         self.picture.clear();
         self.paused.clear();

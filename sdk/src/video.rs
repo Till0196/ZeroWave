@@ -106,6 +106,7 @@ pub struct Env {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Event {
     Building {
         total: u32,

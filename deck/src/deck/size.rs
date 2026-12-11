@@ -16,7 +16,7 @@ impl Deck {
             + self.passing()
     }
 
-    /// `chrome` のうち起動時には無い物（シークバーと下のパネル）。ウィンドウの大きさを覚えるときに引く。
+    /// `chrome` のうち起動時には無い物（シークバーと下のパネル）。
     pub fn passing(&self) -> f32 {
         let transport = if self.scene.progress.is_some() {
             ui::theme::transport::HEIGHT

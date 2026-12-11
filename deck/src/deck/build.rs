@@ -392,12 +392,7 @@ impl Deck {
         let now = Instant::now();
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         let strip_height = self.panel_height();
-        let transport_height = if self.scene.progress.is_some() {
-            ui::theme::transport::HEIGHT
-        } else {
-            0.0
-        };
-        let bottom_height = self.status_height + transport_height + strip_height;
+        let bottom_height = self.status_height + self.passing();
         let menu_height = if self.menus.in_window() {
             ui::theme::overlay::MENU_HEIGHT
         } else {

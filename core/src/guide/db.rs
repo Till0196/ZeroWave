@@ -130,7 +130,7 @@ fn pair(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String)> {
     Ok((row.get(0)?, row.get(1)?))
 }
 
-/// 拡張説明を読む番組表のファイル。ファイルにだけ置いた拡張説明（[`super::Stored`]）が持ち、画面のスレッドから読む。
+/// 複製しても同じ接続と控えを使う [`ExtendedReader`]。
 #[derive(Clone)]
 pub struct ExtendedFile(Arc<std::sync::Mutex<ExtendedReader>>);
 
@@ -433,22 +433,25 @@ pub fn save(
     Ok(saved)
 }
 
-/// 全文検索の索引を [`SAVE_BATCH`] の間だけ併合する。残りは次の回に。
-pub fn merge(connection: &mut Connection) -> rusqlite::Result<()> {
+/// 一度の併合の長さ。その間は画面のスレッドが拡張説明を読めない。
+const MERGE_SLICE: Duration = Duration::from_millis(100);
+
+/// 全文検索の索引を [`MERGE_SLICE`] の間だけ併合する。残りがあれば真。
+pub fn merge(connection: &mut Connection) -> rusqlite::Result<bool> {
     let began = std::time::Instant::now();
     let tx = connection.transaction()?;
-    while began.elapsed() < SAVE_BATCH {
+    let mut left = true;
+    while left && began.elapsed() < MERGE_SLICE {
         let before = tx.total_changes();
         tx.execute(
             "INSERT INTO search (search, rank) VALUES ('merge', 256)",
             [],
         )?;
         // 併合する物が無ければ変わるのは 1 行以下。
-        if tx.total_changes() - before < 2 {
-            break;
-        }
+        left = tx.total_changes() - before >= 2;
     }
-    tx.commit()
+    tx.commit()?;
+    Ok(left)
 }
 
 struct Children<'c> {
@@ -803,10 +806,7 @@ fn read_programmes(
         if let Some(reader) = lazy
             && !pairs.is_empty()
         {
-            programme.stored_extended = Some(super::Stored {
-                digest: super::extended_hash(&pairs),
-                reader: reader.clone(),
-            });
+            programme.stored_extended = Some(super::Stored::new(&pairs, reader));
         } else {
             programme.extended = pairs;
         }
@@ -1067,6 +1067,19 @@ mod tests {
         assert_eq!(programmes[0].told, Told::Broadcast);
         assert_eq!(programmes[1].title, "つぎ");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_index_is_merged_until_nothing_is_left() {
+        let mut connection = open_in_memory().unwrap();
+        let mut known = Known::new();
+        let mut guide = a_guide(KEY);
+        for event in 10..30 {
+            guide.tell(programme(KEY, event, i64::from(event) * 1800, "番組"));
+            save(&mut connection, &guide, &mut known, 0, 0).unwrap();
+        }
+        assert!((0..100).any(|_| !merge(&mut connection).unwrap()));
+        assert!(!merge(&mut connection).unwrap());
     }
 
     #[test]

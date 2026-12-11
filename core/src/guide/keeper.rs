@@ -15,6 +15,8 @@ use super::{Band, Guide, Key, LogoOf, Moment, Prefs, Programme};
 /// EIT は数十秒の周期で送られるので、これより細かくしても意味が無い。
 const SAVE_EVERY: Duration = Duration::from_secs(60);
 const OPEN_POLL: Duration = Duration::from_millis(200);
+/// 索引の併合の合間。この間に何か頼まれたら先に済ませ、画面のスレッドも拡張説明を読める。
+const MERGE_GAP: Duration = Duration::from_millis(50);
 const FORGET_EVERY: Duration = Duration::from_secs(60 * 60);
 /// メモリに保持する過去の範囲。番組表の先頭（一時間前の正時）を含む三時間。
 const MEMORY_BEHIND: i64 = 3 * 3600;
@@ -119,16 +121,17 @@ impl Store {
         guide
     }
 
-    fn merge(&mut self) {
+    fn merge(&mut self) -> bool {
         let (Some(path), Some(connection)) = (&self.path, &mut self.connection) else {
-            return;
+            return false;
         };
-        if let Err(error) = super::db::merge(connection) {
+        super::db::merge(connection).unwrap_or_else(|error| {
             tracing::warn!(
                 "番組表の検索の索引を併合できない {}: {error}",
                 path.display()
             );
-        }
+            false
+        })
     }
 
     /// 保存し、ファイルに書けたら拡張説明をメモリーから外す（画面はファイルから読む）。
@@ -198,7 +201,9 @@ impl Store {
         guide
     }
     fn save(&mut self, _: &mut Guide, _: Moment) {}
-    fn merge(&mut self) {}
+    fn merge(&mut self) -> bool {
+        false
+    }
     fn past(&self, _: Moment, _: Moment, _: Moment) -> Vec<Programme> {
         Vec::new()
     }
@@ -233,7 +238,6 @@ pub enum ToGuide {
     Search(Option<Asked>),
     Logos(std::collections::BTreeMap<Key, LogoOf>),
     /// 録画の再生に入る・出る。再生中は録画に含まれる情報だけで組み立て、ファイルは読み書きしない。
-    /// 送る番組表と一覧には `generation` を付ける。
     Recording {
         on: bool,
         generation: u64,
@@ -324,15 +328,25 @@ pub fn keeping(
     let mut saved = Instant::now();
     let mut forgot = Instant::now();
     let mut dirty = false;
+    let mut merging = false;
+    // 最後に送った番組表の時刻。
+    let mut sent = None;
     loop {
         let wait = if opening.is_some() {
             OPEN_POLL
+        } else if merging {
+            MERGE_GAP
         } else {
             SAVE_EVERY
         };
         let first = match asked.recv_timeout(wait) {
             Ok(first) => Some(first),
-            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Timeout) => {
+                if merging {
+                    merging = store.as_mut().is_some_and(Store::merge);
+                }
+                None
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 if let Some(store) = store.as_mut() {
                     if dirty {
@@ -417,8 +431,15 @@ pub fn keeping(
                     }
                 }
                 ToGuide::Clock(moment) => {
-                    let clocked = recording.as_mut().unwrap_or(&mut master);
-                    let jumped = match (moment, clocked.now()) {
+                    // 放送は送った先でも時計が進む。録画は進まないので、送った時刻と比べる。
+                    let (clocked, had) = match recording.as_mut() {
+                        Some(recorded) => (recorded, sent),
+                        None => {
+                            let had = master.now();
+                            (&mut master, had)
+                        }
+                    };
+                    let jumped = match (moment, had) {
                         (Some(told), Some(had)) => (told - had).abs() > CLOCK_SLACK,
                         (None, None) => false,
                         _ => true,
@@ -473,6 +494,7 @@ pub fn keeping(
             let mut shown = active.clone();
             shown.apply_prefs(&prefs);
             shown.set_generation(generation);
+            sent = shown.now();
             if merged.send(Arc::new(shown)).is_err() {
                 if let Some(store) = store.as_mut() {
                     store.save(&mut master, kept_from);
@@ -493,7 +515,7 @@ pub fn keeping(
             store.save(&mut master, kept_from);
             store.save_logos(&master);
             // 検索の前や終わるときの保存では併合しない（待たせる・終わりの期限を使う）。
-            store.merge();
+            merging = true;
         }
         if let Some(query) = query {
             // 検索の前に保存する（届いたばかりの番組も検索できるように）。
@@ -630,10 +652,11 @@ fn listing(
     ask: Ask,
     only: Option<&BTreeSet<Key>>,
 ) -> Listing {
-    let now = guide.now_or_machine();
-    let from = ask
-        .from
-        .unwrap_or_else(|| now - now.rem_euclid(3600) - 3600);
+    let now = guide.shown_now();
+    let from = ask.from.unwrap_or_else(|| {
+        let now = now.unwrap_or_default();
+        now - now.rem_euclid(3600) - 3600
+    });
     let until = from + i64::from(ask.hours) * 3600;
     if from < kept_from {
         for programme in store.past(from, until, kept_from) {
@@ -644,7 +667,7 @@ fn listing(
         channels: channels_of(guide, guide, ask.band, from, ask.hours, only, ask.watching),
         from,
         hours: ask.hours,
-        now: guide.shown_now(),
+        now,
         band: ask.band,
         bands: bands_of(guide, ask.band, only),
         watching: ask.watching,
@@ -824,9 +847,11 @@ mod tests {
         }))
         .unwrap();
         let wait = std::time::Duration::from_secs(5);
-        let guide = merged_back.recv_timeout(wait).unwrap();
+        // 頼みが幾つかに分かれて処理されると、時刻の無い番組表が先に届く。
+        let guide = std::iter::from_fn(|| merged_back.recv_timeout(wait).ok())
+            .find(|guide| guide.now() == Some(start + 60))
+            .expect("時刻の付いた番組表");
         assert_eq!(guide.generation(), 1);
-        assert_eq!(guide.now(), Some(start + 60));
         let listing = listed_back.recv_timeout(wait).unwrap();
         assert_eq!(listing.generation, 1);
         let titles: Vec<&str> = listing
@@ -836,6 +861,12 @@ mod tests {
             .map(|programme| programme.title.as_str())
             .collect();
         assert_eq!(titles, ["録画の番組"], "{:?}", listing.from);
+        // 一秒ずつ進む時刻も、ずれが大きくなったら送り直す。
+        for second in 1..=5 {
+            to.send(ToGuide::Clock(Some(start + 60 + second))).unwrap();
+        }
+        let later = merged_back.recv_timeout(wait).unwrap().now();
+        assert!(later > Some(start + 60 + CLOCK_SLACK), "{later:?}");
         drop(to);
         keeper.join().unwrap();
     }

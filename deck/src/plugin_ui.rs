@@ -363,16 +363,7 @@ impl Host {
         }
         if !reply.files.is_empty() {
             let said = self.file_ops(stem, &reply.files);
-            let _ = self.event(
-                stem,
-                page,
-                &Event {
-                    id: String::from("files"),
-                    value: said,
-                    ..Event::default()
-                },
-                guide,
-            );
+            let _ = self.event(stem, page, &Event::new("files", said), guide);
         }
         reply
     }
@@ -409,11 +400,7 @@ impl Host {
             let _ = self.event(
                 stem,
                 page,
-                &Event {
-                    id,
-                    value: path.to_string_lossy().into_owned(),
-                    ..Event::default()
-                },
+                &Event::new(id, path.to_string_lossy().into_owned()),
                 guide,
             );
         }

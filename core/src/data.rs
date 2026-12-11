@@ -37,9 +37,12 @@ pub enum ToBroadcast {
     /// キューが詰まっていても届くように、送る側は [`RETUNES`] も進める。
     Retuned,
     Sought,
-    /// UNIX 秒と、録画の再生か。録画なら録った時刻を今とする。
-    Clock(i64, bool),
-    Paused(bool),
+    /// [`Message::Clock`] と同じ。
+    Clock {
+        unix: i64,
+        recorded: bool,
+        rate: f64,
+    },
     Area(u32, u32),
     Captions(u8),
     /// 文字スーパー（0 表示しない、1 第 1 言語、2 第 2 言語）。
@@ -198,8 +201,8 @@ struct Thread {
     caption_streams: Vec<CaptionStream>,
     area: (u32, u32),
     popup: Option<(u32, u32)>,
-    /// 録画の再生が止まっているか。後から読み込んだレイヤーにも伝える。
-    paused: bool,
+    /// 最後の [`Message::Clock`]。後から読み込んだレイヤーにも伝える。
+    clock: Option<Message>,
     retunes_seen: u64,
     sound: Option<std::sync::mpsc::Sender<Say>>,
     replaces_captions: bool,
@@ -253,7 +256,7 @@ fn once(
         caption_streams: Vec::new(),
         area: (1920, 1080),
         popup: None,
-        paused: false,
+        clock: None,
         retunes_seen: 0,
         sound: config.sound.clone(),
         replaces_captions,
@@ -389,12 +392,18 @@ impl Thread {
             ToBroadcast::Out { .. } => unreachable!("Out は take が受ける"),
             ToBroadcast::Key(key) => self.tell(Want::Keys, Message::Key(key), &[]),
             ToBroadcast::KeyUp(key) => self.tell(Want::Keys, Message::KeyUp(key), &[]),
-            ToBroadcast::Clock(unix, recorded) => {
-                self.tell(Want::Clock, Message::Clock { unix, recorded }, &[]);
-            }
-            ToBroadcast::Paused(paused) => {
-                self.paused = paused;
-                self.tell(Want::Clock, Message::Paused(paused), &[]);
+            ToBroadcast::Clock {
+                unix,
+                recorded,
+                rate,
+            } => {
+                let clock = Message::Clock {
+                    unix,
+                    recorded,
+                    rate,
+                };
+                self.clock = Some(clock.clone());
+                self.tell(Want::Clock, clock, &[]);
             }
             ToBroadcast::Area(width, height) => {
                 if self.area != (width, height) && width > 0 && height > 0 {
@@ -428,6 +437,7 @@ impl Thread {
                 self.captions.reset();
                 self.streams.clear();
                 self.application = None;
+                self.clock = None;
                 self.caption_streams.clear();
                 self.tell_all(Message::Retuned);
                 crate::net::broadcast::release();
@@ -448,8 +458,10 @@ impl Thread {
             if run.wants(Want::Popup) && self.popup.is_some() {
                 run.tell(Message::Popup(self.popup));
             }
-            if run.wants(Want::Clock) && self.paused {
-                run.tell(Message::Paused(true));
+            if run.wants(Want::Clock)
+                && let Some(clock) = &self.clock
+            {
+                run.tell(clock.clone());
             }
             if run.wants(Want::Streams) && !self.streams.is_empty() {
                 run.tell(Message::Streams(
