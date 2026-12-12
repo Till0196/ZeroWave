@@ -35,7 +35,6 @@ pub struct Deck {
     from_stage: Receiver<FromStage>,
     to_panes: Sender<ToPanes>,
     scene: Scene,
-    mini: bool,
     seek: ui::overlay::transport::State,
     bottom_until: Option<Instant>,
     top_until: Option<Instant>,
@@ -123,7 +122,6 @@ pub struct Deck {
 impl std::fmt::Debug for Deck {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.debug_struct("Deck")
-            .field("mini", &self.mini)
             .field("grabbed", &self.grabbed)
             .finish_non_exhaustive()
     }
@@ -151,7 +149,7 @@ impl Deck {
         )));
         let _ = to_broadcast.try_send(forced_of(&file.caption));
         let on_top = file.general.always_on_top;
-        Self {
+        let mut deck = Self {
             knobs,
             bindings: crate::keys::Bindings::of(&file.keys),
             file,
@@ -193,7 +191,6 @@ impl Deck {
             drawn_broadcast: None,
             drawn_layers: None,
             scene: Scene::default(),
-            mini: false,
             seek: ui::overlay::transport::State::default(),
             bottom_until: None,
             top_until: None,
@@ -232,7 +229,11 @@ impl Deck {
             plugin_ui: crate::plugin_ui::Host::default(),
             plugin_scrolls: std::collections::BTreeMap::new(),
             plugin_told: 0,
+        };
+        if deck.panel.shown {
+            deck.set_mini(true);
         }
+        deck
     }
 
     pub fn attach_menus(&mut self) {

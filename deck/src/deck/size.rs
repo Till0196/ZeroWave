@@ -14,16 +14,16 @@ impl Deck {
                 0.0
             }
             + self.passing()
+            + self.panel_height()
     }
 
-    /// `chrome` のうち起動時には無い物（シークバーと下のパネル）。
+    /// `chrome` のうち起動時には無い物（シークバー）。
     pub fn passing(&self) -> f32 {
-        let transport = if self.scene.progress.is_some() {
+        if self.scene.progress.is_some() {
             ui::theme::transport::HEIGHT
         } else {
             0.0
-        };
-        transport + self.panel_height()
+        }
     }
 
     /// 映像を出す場所を再生スレッドへ渡す。ポイントではなくピクセルで渡す（倍率がずれないように）。

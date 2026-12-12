@@ -392,7 +392,7 @@ impl Deck {
         let now = Instant::now();
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         let strip_height = self.panel_height();
-        let bottom_height = self.status_height + self.passing();
+        let bottom_height = self.status_height + self.passing() + strip_height;
         let menu_height = if self.menus.in_window() {
             ui::theme::overlay::MENU_HEIGHT
         } else {
@@ -507,7 +507,7 @@ impl Deck {
 
     pub(super) fn status_clicked(&mut self, clicked: Option<ui::overlay::status::Clicked>) {
         match clicked {
-            Some(ui::overlay::status::Clicked::Channel) => self.set_mini(!self.mini),
+            Some(ui::overlay::status::Clicked::Channel) => self.set_mini(!self.panel.shown),
             Some(ui::overlay::status::Clicked::Sound) => self.say(ToStage::Act(Act::NextSound)),
             Some(ui::overlay::status::Clicked::Volume(volume)) => {
                 self.say(ToStage::Act(Act::SetVolume(volume)));
