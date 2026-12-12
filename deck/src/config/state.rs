@@ -35,6 +35,8 @@ pub struct State {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Panel {
+    /// 下のパネルを出しているか。次の起動でも出す。
+    pub shown: bool,
     pub rows: Option<u32>,
     pub folded: bool,
     pub detached: bool,
@@ -192,6 +194,7 @@ impl State {
             };
             let flag = |name: &str| panel.get(name).and_then(toml::Value::as_bool) == Some(true);
             state.panel = Panel {
+                shown: flag("shown"),
                 rows: number("rows").filter(|rows| *rows > 0),
                 folded: flag("folded"),
                 detached: flag("detached"),
@@ -380,6 +383,9 @@ impl State {
         }
         if self.panel != Panel::default() {
             let mut table = InlineTable::new();
+            if self.panel.shown {
+                table.insert("shown", Value::from(true));
+            }
             if let Some(rows) = self.panel.rows {
                 table.insert("rows", Value::from(i64::from(rows)));
             }
@@ -572,6 +578,7 @@ home = { fetched = 2026-09-20T18:00:00+09:00, streams = ["4:0x4031", "0x7fe6:0x7
         let mut state = State::default();
         assert!(!state.write().contains("panel"));
         state.panel = Panel {
+            shown: true,
             rows: Some(4),
             folded: false,
             detached: true,

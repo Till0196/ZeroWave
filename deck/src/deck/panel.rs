@@ -18,8 +18,9 @@ fn rows_of(panel: &crate::config::state::Panel) -> u32 {
 }
 
 impl Deck {
+    /// 番組表が届く前から場所を取る（起動したときに映像の下に出てくると、映像が縮む）。
     pub(super) fn panel_height(&self) -> f32 {
-        if self.scene.strip.is_none() || self.panel.detached {
+        if !self.panel.shown || self.panel.detached {
             return 0.0;
         }
         panel::height(rows_of(&self.panel), self.panel.folded)
@@ -54,7 +55,11 @@ impl Deck {
             panel: kept,
             ..
         } = self;
-        let banded = scene.strip.as_ref()?;
+        let Some(banded) = scene.strip.as_ref() else {
+            let rect = ui.available_rect_before_wrap();
+            ui.painter().rect_filled(rect, 0.0, theme.mini.background);
+            return None;
+        };
         let told = Arc::as_ptr(&banded.plugins) as usize;
         if *plugin_told != told {
             *plugin_told = told;
@@ -79,7 +84,10 @@ impl Deck {
     }
 
     pub(super) fn set_mini(&mut self, on: bool) {
-        self.mini = on;
+        if self.panel.shown != on {
+            self.panel.shown = on;
+            self.remember_panel();
+        }
         if on {
             self.show_bottom();
         }
@@ -112,7 +120,7 @@ impl Deck {
     }
 
     pub(super) fn forward_panel(&self) {
-        if !self.mini || !self.panel.detached {
+        if !self.panel.shown || !self.panel.detached {
             return;
         }
         let Some(banded) = &self.scene.strip else {
@@ -133,7 +141,7 @@ impl Deck {
         .key();
         self.panel.folded = false;
         self.remember_panel();
-        if self.mini {
+        if self.panel.shown {
             self.forward_panel();
         } else {
             self.set_mini(true);
