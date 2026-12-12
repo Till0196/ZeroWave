@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! 録画。そのまま、または必要なストリームだけに絞って書く（絞るのは TS は [`ts`]、MMT/TLV は [`mmt`]）。
-//! 書き込みは別のスレッドで行い、読み取りは待たない。拡張子は最初のブロックで決める（`.ts` か `.mmts`）。
+//! 書き込みは別のスレッドで行い、読み取りは待たない。拡張子は再生しているコンテナーで決める（`.ts` か `.mmts`）。
 
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use mpegts::{PACKET, SYNC};
+use crate::filters::Container;
 
 mod mmt;
 mod ts;
@@ -145,6 +145,8 @@ impl Queue {
 
 struct Running {
     queue: Arc<Queue>,
+    /// 最初に届いた塊のコンテナー（[`feed`]）。
+    container: Arc<OnceLock<Container>>,
     path: Arc<Mutex<PathBuf>>,
     started: Instant,
     written: Arc<AtomicU64>,
@@ -164,21 +166,24 @@ pub fn start(stem: &Path, options: Options, buffers: Buffers) -> Result<(), Stri
     }
     let path = Arc::new(Mutex::new(stem.to_path_buf()));
     let queue = Arc::new(Queue::new(buffers.max_pending.max(1)));
+    let container = Arc::new(OnceLock::new());
     let written = Arc::new(AtomicU64::new(0));
     let failed = Arc::new(Mutex::new(None));
     let thread = {
         let queue = Arc::clone(&queue);
+        let container = Arc::clone(&container);
         let written = Arc::clone(&written);
         let failed = Arc::clone(&failed);
         let path = Arc::clone(&path);
         let unit = buffers.write_unit.max(1024);
         std::thread::Builder::new()
             .name(String::from("record"))
-            .spawn(move || write(&queue, &path, options, unit, &written, &failed))
+            .spawn(move || write(&queue, &container, &path, options, unit, &written, &failed))
             .map_err(|error| format!("録画のスレッドを起動できません: {error}"))?
     };
     *slot = Some(Running {
         queue,
+        container,
         path,
         started: Instant::now(),
         written,
@@ -241,18 +246,21 @@ pub fn ended() -> bool {
         .is_some_and(std::thread::JoinHandle::is_finished)
 }
 
-pub fn feed(bytes: &[u8]) {
+/// `container` は再生しているコンテナー。録画のファイルの拡張子と、絞り方を決める。
+pub fn feed(container: Container, bytes: &[u8]) {
     if bytes.is_empty() || !ACTIVE.load(Ordering::Acquire) {
         return;
     }
     let slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(running) = slot.as_ref() {
+        running.container.get_or_init(|| container);
         running.queue.push(bytes);
     }
 }
 
 fn write(
     queue: &Queue,
+    container: &OnceLock<Container>,
     path: &Mutex<PathBuf>,
     options: Options,
     unit: usize,
@@ -269,7 +277,6 @@ fn write(
     let mut cache: Vec<u8> = Vec::with_capacity(unit);
     let mut filter = ts::Filter::new(options);
     let mut tlv = mmt::Filter::new(options);
-    let mut kind: Option<bool> = None;
     let mut pending = Vec::new();
     loop {
         if cache.len() >= unit
@@ -288,7 +295,8 @@ fn write(
             Took::Idle => continue,
             Took::Closed => break,
         };
-        let is_ts = *kind.get_or_insert_with(|| looks_like_ts(&chunk));
+        // 塊より先にコンテナーが入る（[`feed`]）。
+        let is_ts = container.get().copied().unwrap_or_default() == Container::Ts;
         if out.is_none() {
             let named = {
                 let path = path.lock().unwrap_or_else(|e| e.into_inner());
@@ -339,13 +347,6 @@ fn write_out(
         }
     }
     Ok(())
-}
-
-fn looks_like_ts(bytes: &[u8]) -> bool {
-    let Some(first) = bytes.iter().position(|byte| *byte == SYNC) else {
-        return false;
-    };
-    (0..3).all(|nth| bytes.get(first + nth * PACKET) == Some(&SYNC))
 }
 
 /// 既にある物は上書きせず、`名前 (1).拡張子`…と空いている名前で作る。
@@ -546,31 +547,22 @@ mod tests {
             eit: true,
         };
         start(&folder.join("tlv"), options, Buffers::default()).expect("始まる");
-        feed(&[0x7f; 600]);
+        feed(Container::Tlv, &[0x7f; 600]);
         let done = stop().expect("止まる");
         assert_eq!(done.path, folder.join("tlv.mmts"));
         assert_eq!(
             std::fs::metadata(&done.path).map(|m| m.len()).ok(),
             Some(600)
         );
-        let mut ts = vec![0u8; PACKET * 3];
+        let mut ts = vec![0u8; mpegts::PACKET * 3];
         for nth in 0..3 {
-            ts[nth * PACKET] = SYNC;
+            ts[nth * mpegts::PACKET] = mpegts::SYNC;
         }
         start(&folder.join("ts"), options, Buffers::default()).expect("始まる");
-        feed(&ts);
+        // 頭がパケットの途中から始まっていても、拡張子は再生しているコンテナーで決まる。
+        feed(Container::Ts, &ts[100..]);
         let done = stop().expect("止まる");
         assert_eq!(done.path, folder.join("ts.ts"));
         let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn transport_streams_are_told_from_other_containers() {
-        let mut ts = vec![0u8; PACKET * 3];
-        for nth in 0..3 {
-            ts[nth * PACKET] = SYNC;
-        }
-        assert!(looks_like_ts(&ts));
-        assert!(!looks_like_ts(&[0x7f; 600]));
     }
 }

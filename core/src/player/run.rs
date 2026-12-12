@@ -169,7 +169,7 @@ pub(super) fn read(
             stamped.note(engine.container(), &chunk[..read]);
         }
         let taken = chain.run(&chunk[..read], &mut failed);
-        crate::record::feed(taken);
+        crate::record::feed(engine.container(), taken);
         for why in failed.drain(..) {
             tracing::warn!("プラグインを外した: {why}");
         }
