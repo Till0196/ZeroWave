@@ -27,6 +27,7 @@ impl Video {
         if shape != self.shape {
             self.rebuild(self.format, self.settings, shape)?;
         }
+        self.build_ahead();
         let woven = about.format.field_pictures && self.format.woven;
         let mut pair = None;
         if woven {
@@ -509,15 +510,11 @@ impl Video {
         if self.matcher.is_some() {
             return;
         }
-        self.matcher = Some(matcher::Matcher::new(
-            &self.device,
-            self.format.depth,
-            self.shape,
-            self.format.width,
-            self.format.height,
-            &self.planes_entries,
-            picture_format(self.format.depth),
-        ));
+        let coming = self
+            .matcher_coming
+            .take()
+            .unwrap_or_else(|| self.make_matcher());
+        self.matcher = Some(coming.take());
     }
 
     /// コーミングを数える設定か（逆テレシネが有効で、weave だけでない）。

@@ -126,7 +126,8 @@ pub struct Sheet {
     pub(super) group: wgpu::BindGroup,
     pub(super) sampler: wgpu::Sampler,
     pub(super) fit: wgpu::Buffer,
-    pub(super) pipeline: wgpu::RenderPipeline,
+    /// 起動を待たせないよう、裏のスレッドで作る（初めて重ねるときに待つ）。
+    pub(super) pipeline: Coming<wgpu::RenderPipeline>,
     pub(super) size: (u32, u32),
     pub(super) target: wgpu::TextureFormat,
     pub(super) mapping: Mapping,
@@ -139,23 +140,26 @@ pub struct Sheet {
 #[derive(Debug)]
 pub struct Over {
     layout: wgpu::BindGroupLayout,
-    pipeline: wgpu::RenderPipeline,
+    /// 起動を待たせないよう、裏のスレッドで作る（初めて重ねるときに待つ）。
+    pipeline: Coming<wgpu::RenderPipeline>,
     below: Option<(wgpu::Texture, wgpu::TextureView, wgpu::BindGroup)>,
 }
 
 impl Over {
     fn new(device: &wgpu::Device, target: wgpu::TextureFormat) -> Self {
         let layout = over_layout(device);
-        let pipeline = build_with(
-            device,
-            &layout,
-            shader::over().to_string(),
-            target,
-            None,
-            "over",
-            "fs_over",
-            &[],
-        );
+        let pipeline = build_aside("over", device, &layout, move |device, layout| {
+            build_with(
+                device,
+                layout,
+                shader::over().to_string(),
+                target,
+                None,
+                "over",
+                "fs_over",
+                &[],
+            )
+        });
         Self {
             layout,
             pipeline,
@@ -279,25 +283,24 @@ impl Sheet {
         let view = Self::paper(device, size);
         let group = blit_group(device, &layout, &view, &sampler, &fit);
         let gamma = space == Space::Srgb;
-        let pipeline = if gamma {
-            build(
-                device,
-                &layout,
-                shader::blit().to_string(),
+        let (format, blend) = if gamma {
+            (
                 target.remove_srgb_suffix(),
-                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                "sheet",
+                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             )
         } else {
+            (target, wgpu::BlendState::ALPHA_BLENDING)
+        };
+        let pipeline = build_aside("sheet", device, &layout, move |device, layout| {
             build(
                 device,
-                &layout,
+                layout,
                 shader::blit().to_string(),
-                target,
-                Some(wgpu::BlendState::ALPHA_BLENDING),
+                format,
+                Some(blend),
                 "sheet",
             )
-        };
+        });
         Self {
             view,
             layout,
@@ -307,14 +310,34 @@ impl Sheet {
             pipeline,
             size,
             target,
-            // オーバーレイは sRGB の曲線のまま。SDR のサーフェスへはそのまま、HDR のサーフェスへはアルファで割り戻して曲線を外す。
-            mapping: if gamma {
-                Mapping::new(Transfer::Sdr, Primaries::Bt709, space)
-            } else {
-                Mapping::new(Transfer::Ui, Primaries::Bt709, space).with_white(white)
-            },
+            mapping: Self::mapping(space, white),
             gamma,
             over: matches!(space, Space::Pq | Space::Hlg).then(|| Over::new(device, target)),
+        }
+    }
+
+    /// オーバーレイは sRGB の曲線のまま。SDR のサーフェスへはそのまま、HDR のサーフェスへはアルファで割り戻して曲線を外す。
+    fn mapping(space: Space, white: f32) -> Mapping {
+        if space == Space::Srgb {
+            Mapping::new(Transfer::Sdr, Primaries::Bt709, space)
+        } else {
+            Mapping::new(Transfer::Ui, Primaries::Bt709, space).with_white(white)
+        }
+    }
+
+    /// 重ねる先が変わった。パイプラインは形式と合成の仕方だけで決まるので、それが同じなら作り直さない。
+    pub fn retarget(
+        &mut self,
+        device: &wgpu::Device,
+        target: wgpu::TextureFormat,
+        space: Space,
+        white: f32,
+    ) {
+        let over = matches!(space, Space::Pq | Space::Hlg);
+        if (target, space == Space::Srgb, over) == (self.target, self.gamma, self.over.is_some()) {
+            self.mapping = Self::mapping(space, white);
+        } else {
+            *self = Self::new(device, target, space, white, self.size);
         }
     }
 
@@ -415,9 +438,9 @@ impl Sheet {
                         depth_or_array_layers: 1,
                     },
                 );
-                (&over.pipeline, group)
+                (over.pipeline.get(), group)
             }
-            None => (&self.pipeline, &self.group),
+            None => (self.pipeline.get(), &self.group),
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("sheet"),
@@ -437,6 +460,17 @@ impl Sheet {
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..6, 0..1);
     }
+}
+
+/// パイプラインを裏のスレッドで作り始める（`make` には複製したデバイスとレイアウトを渡す）。
+pub(super) fn build_aside(
+    label: &str,
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    make: impl FnOnce(&wgpu::Device, &wgpu::BindGroupLayout) -> wgpu::RenderPipeline + Send + 'static,
+) -> Coming<wgpu::RenderPipeline> {
+    let (device, layout) = (device.clone(), layout.clone());
+    Coming::spawn(label, move || make(&device, &layout))
 }
 
 pub(super) fn build(

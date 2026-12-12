@@ -125,14 +125,6 @@ impl Video {
         let blit_layout = blit_layout(device);
         let sampler = display_sampler(device);
         let fit = fit_buffer(device);
-        let blit = build(
-            device,
-            &blit_layout,
-            shader::blit().to_string(),
-            target,
-            None,
-            "blit",
-        );
         let live = LIVE_VIDEOS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         tracing::debug!(
             "レンダリング: 映像レンダラーを作成（使用中 {live} 個、{}x{}）",
@@ -156,9 +148,9 @@ impl Video {
             picture_view,
             planes,
             pipeline: None,
+            pipeline_coming: None,
             params,
-            blits: vec![(Blit::default(), blit)],
-            blits_coming: Vec::new(),
+            blits: Vec::new(),
             pan_scan: super::pan_scan::PanScan::default(),
             fit,
             #[cfg(feature = "vaapi")]
@@ -180,6 +172,7 @@ impl Video {
             last_slot: None,
             last_progressive: false,
             matcher: None,
+            matcher_coming: None,
             planes_entries,
             drawn_once: false,
             schedule: Schedule::new(pool_slots),
@@ -210,6 +203,69 @@ impl Video {
         })
     }
 
+    /// 最初のフレームで要るパイプラインを、それぞれ裏のスレッドで作り始める。
+    /// 順に作ると、そのコンパイルの分だけ最初の表示が遅れる。
+    pub(super) fn build_ahead(&mut self) {
+        if self.pipeline.is_none()
+            && self.pipeline_coming.is_none()
+            && self.settings.deinterlace != Deinterlace::Weave
+        {
+            self.pipeline_coming = Some(self.make_pipeline());
+        }
+        if self.matcher.is_none() && self.matcher_coming.is_none() && self.counting() {
+            self.matcher_coming = Some(self.make_matcher());
+        }
+        // 窓より小さい映像を拡大する表示。
+        self.begin_blit(Blit {
+            up: self.scaling.upscale.code(),
+            down: 0,
+            pass: 0,
+        });
+    }
+
+    fn make_pipeline(&self) -> Coming<wgpu::RenderPipeline> {
+        let (deinterlace, depth, shape) =
+            (self.settings.deinterlace, self.format.depth, self.shape);
+        build_aside(
+            "deinterlace",
+            &self.device,
+            &self.planes,
+            move |device, planes| {
+                build(
+                    device,
+                    planes,
+                    shader::deinterlace(deinterlace, depth, shape),
+                    picture_format(depth),
+                    None,
+                    "deinterlace",
+                )
+            },
+        )
+    }
+
+    pub(super) fn make_matcher(&self) -> Coming<matcher::Matcher> {
+        let device = self.device.clone();
+        let Format {
+            depth,
+            width,
+            height,
+            ..
+        } = self.format;
+        let shape = self.shape;
+        let entries = self.planes_entries.clone();
+        Coming::spawn("matcher", move || {
+            matcher::Matcher::new(
+                &device,
+                depth,
+                shape,
+                width,
+                height,
+                &entries,
+                picture_format(depth),
+            )
+        })
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings
     }
@@ -217,33 +273,33 @@ impl Video {
     pub fn set_settings(&mut self, settings: Settings) {
         if settings.deinterlace != self.settings.deinterlace {
             self.pipeline = None;
+            self.pipeline_coming = None;
             let dropped = self.schedule.len().min(self.pers.len());
             self.lose(dropped);
             let _ = self.schedule.forget_outputs();
         }
         if !settings.telecine {
             self.matcher = None;
+            self.matcher_coming = None;
         }
         self.settings = settings;
     }
 
     pub(super) fn ensure_pipeline(&mut self) {
-        if self.pipeline.is_none() {
-            let began = Instant::now();
-            self.pipeline = Some(build(
-                &self.device,
-                &self.planes,
-                shader::deinterlace(self.settings.deinterlace, self.format.depth, self.shape),
-                picture_format(self.format.depth),
-                None,
-                "deinterlace",
-            ));
-            tracing::debug!(
-                "デインタレースのパイプライン {} を作った（{:.1} ms）",
-                self.settings.deinterlace.name(),
-                began.elapsed().as_secs_f64() * 1e3
-            );
+        if self.pipeline.is_some() {
+            return;
         }
+        let began = Instant::now();
+        let coming = self
+            .pipeline_coming
+            .take()
+            .unwrap_or_else(|| self.make_pipeline());
+        self.pipeline = Some(coming.take());
+        tracing::debug!(
+            "デインタレースのパイプライン {} を待った（{:.1} ms）",
+            self.settings.deinterlace.name(),
+            began.elapsed().as_secs_f64() * 1e3
+        );
     }
 
     pub fn upload(&self) -> Upload {
@@ -320,6 +376,13 @@ impl Video {
         let display_mhz = self.display_mhz;
         #[cfg(feature = "plugins")]
         let hooks = std::mem::take(&mut self.hooks);
+        // 表示のパイプラインは形に依らないので、組んだ物（裏で作っている物も）を持ち越す。
+        let blits = std::mem::take(&mut self.blits);
+        let blit_layout = self.blit_layout.clone();
+        // デインタレースのパイプラインは方式・ビット深度・形だけで決まる（解像度に依らない）。
+        let same = (settings.deinterlace, format.depth, shape)
+            == (self.settings.deinterlace, self.format.depth, self.shape);
+        let pipeline = (self.pipeline.take(), self.pipeline_coming.take());
         *self = Self::of_shape(
             &self.device,
             &self.queue,
@@ -338,6 +401,11 @@ impl Video {
         self.asked_scaling = asked_scaling;
         self.strength = strength;
         self.display_mhz = display_mhz;
+        self.blits = blits;
+        self.blit_layout = blit_layout;
+        if same {
+            (self.pipeline, self.pipeline_coming) = pipeline;
+        }
         #[cfg(feature = "plugins")]
         {
             self.hooks = hooks;
