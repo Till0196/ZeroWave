@@ -15,6 +15,7 @@ use mediadecoder::es::Format;
 use mediadecoder::video::{Frame, Plane};
 
 use crate::decode::Decoded;
+use crate::thread::Coming;
 
 use super::colour::{Conversion, Mapping, Primaries, Space, Transfer};
 
@@ -58,7 +59,7 @@ pub use device::{lose_for_test, lost, mark_removed, matrices, removed};
 use pool::padded;
 pub use pool::{Capability, Pool, Upload};
 pub use sheet::{Onto, Over, Sheet};
-use sheet::{attachment, blit_group, blit_layout, build, display_sampler, fit_buffer};
+use sheet::{attachment, blit_group, blit_layout, build, build_aside, display_sampler, fit_buffer};
 
 #[derive(Debug)]
 pub struct Gpu {
@@ -142,9 +143,11 @@ pub struct Video {
     /// デインタレースのパイプライン。初めて要るときに作る（ビデオプロセスで処理するなら作らない）。
     /// 遅い PC ではコンパイルに数秒かかる。
     pipeline: Option<wgpu::RenderPipeline>,
+    /// 裏で作っている [`Self::pipeline`]（[`Video::build_ahead`]）。
+    pipeline_coming: Option<Coming<wgpu::RenderPipeline>>,
     params: wgpu::Buffer,
-    blits: Vec<(Blit, wgpu::RenderPipeline)>,
-    blits_coming: Vec<(Blit, std::sync::mpsc::Receiver<wgpu::RenderPipeline>)>,
+    /// 表示のパイプライン。形が変わっても作り直さない（[`Video::rebuild`]）。
+    blits: Vec<(Blit, Coming<wgpu::RenderPipeline>)>,
     pan_scan: super::pan_scan::PanScan,
     fit: wgpu::Buffer,
     #[cfg(feature = "vaapi")]
@@ -170,6 +173,7 @@ pub struct Video {
     last_slot: Option<usize>,
     /// c/p を選ぶのは GPU、film か 60i かはこちら。
     matcher: Option<matcher::Matcher>,
+    matcher_coming: Option<Coming<matcher::Matcher>>,
     planes_entries: Vec<wgpu::BindGroupLayoutEntry>,
     drawn_once: bool,
     schedule: Schedule,

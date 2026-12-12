@@ -131,7 +131,7 @@ impl Mixer {
         space: Space,
         white: f32,
     ) {
-        self.sheet = Sheet::new(device, target, space, white, self.sheet.size());
+        self.sheet.retarget(device, target, space, white);
         self.blank = true;
     }
 

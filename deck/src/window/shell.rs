@@ -28,7 +28,8 @@ const UNKEPT_FOR: Duration = Duration::from_secs(1);
 
 pub struct Boot {
     pub stage: stage::Boot,
-    pub instance: Option<wgpu::Instance>,
+    /// 裏で作っている物もある。サーフェスを作る前に待つ。
+    pub instance: Option<zwcore::thread::Coming<wgpu::Instance>>,
 }
 
 pub struct Shell {
@@ -907,6 +908,29 @@ impl Shell {
     }
 }
 
+/// 隠して作ったウィンドウを、描く前は OS に黒で塗らせてから見せる（winit のウィンドウクラスは背景のブラシを持たず、白く見える）。
+/// 隠したまま最大化すると表示されるので、最大化もここで。
+/// クラスに設定するので、同じクラスの別ウィンドウも描く前は黒になる。
+#[cfg(target_os = "windows")]
+fn show_black(window: &Window, maximized: bool) {
+    use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
+    use windows::Win32::UI::WindowsAndMessaging::{GCLP_HBRBACKGROUND, SetClassLongPtrW};
+    if let Some(hwnd) = crate::window::win32::hwnd(window) {
+        // SAFETY: `hwnd` は生きているこのウィンドウのもの。ストックのブラシは解放しない。
+        unsafe {
+            SetClassLongPtrW(
+                hwnd,
+                GCLP_HBRBACKGROUND,
+                GetStockObject(BLACK_BRUSH).0 as isize,
+            );
+        }
+    }
+    window.set_visible(true);
+    if maximized {
+        window.set_maximized(true);
+    }
+}
+
 #[cfg(windows)]
 fn with_owner(
     attributes: winit::window::WindowAttributes,
@@ -1099,8 +1123,7 @@ fn gles_or_wgpu(window: &Arc<Window>, boot: &mut Boot) -> bool {
             tracing::warn!("GLES 2.0 を開けないので、wgpu でレンダリングする: {why}");
             boot.stage.choices.auto_gles = false;
             let instance = crate::draw::instance_of(boot.stage.choices.backend);
-            boot.stage.instance = Some(instance.clone());
-            boot.instance = Some(instance);
+            boot.instance = Some(zwcore::thread::Coming::Made(instance));
             false
         }
     }
@@ -1121,10 +1144,14 @@ impl ApplicationHandler<Wake> for Shell {
         let remembered = crate::config::load_state()
             .window
             .filter(|placed| placed.w >= MIN_PLACED.0 && placed.h >= MIN_PLACED.1);
+        // Windows では背景を黒にしてから見せる（[`show_black`]）。
+        let maximized = remembered.is_some_and(|placed| placed.maximized);
+        attributes = attributes
+            .with_visible(!cfg!(target_os = "windows"))
+            .with_maximized(maximized && !cfg!(target_os = "windows"));
         if let Some(placed) = remembered {
-            attributes = attributes
-                .with_inner_size(winit::dpi::PhysicalSize::new(placed.w, placed.h))
-                .with_maximized(placed.maximized);
+            attributes =
+                attributes.with_inner_size(winit::dpi::PhysicalSize::new(placed.w, placed.h));
             if on_a_monitor(event_loop, &placed) {
                 attributes =
                     attributes.with_position(winit::dpi::PhysicalPosition::new(placed.x, placed.y));
@@ -1189,6 +1216,8 @@ impl ApplicationHandler<Wake> for Shell {
         egui_winit::update_viewport_info(&mut self.viewport, &self.context, &window, true);
         self.window = Some(window.clone());
         self.wear();
+        #[cfg(target_os = "windows")]
+        show_black(&window, maximized);
         self.deck.attach_menus();
         let size = window.inner_size();
         let _ = self
@@ -1199,7 +1228,8 @@ impl ApplicationHandler<Wake> for Shell {
         };
         boot.stage.size = (size.width, size.height);
         boot.stage.refresh = refresh.unwrap_or(0);
-        if let Some(instance) = boot.instance.take() {
+        if let Some(instance) = boot.instance.take().map(zwcore::thread::Coming::take) {
+            boot.stage.instance = Some(instance.clone());
             match instance.create_surface(window.clone()) {
                 Ok(surface) => boot.stage.surface = Some(surface),
                 Err(error) => tracing::warn!("サーフェスを作成できない: {error}"),

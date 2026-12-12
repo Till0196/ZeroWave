@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! 期限付きで終了できるスレッド。終了を別のチャネルで受け取ってから `join` する。
+//! 裏のスレッドで作る物（[`Coming`]）。
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
@@ -58,6 +59,61 @@ impl Thread {
                 false
             }
         }
+    }
+}
+
+/// 裏のスレッドで作っている物。初めて使うときに、できあがるのを待つ。
+pub enum Coming<T> {
+    Made(T),
+    Building(std::thread::JoinHandle<T>),
+    /// 待っている間だけ。
+    Taken,
+}
+
+impl<T: Send + 'static> Coming<T> {
+    pub fn spawn(name: &str, make: impl FnOnce() -> T + Send + 'static) -> Self {
+        Self::Building(
+            std::thread::Builder::new()
+                .name(format!("{name}-ahead"))
+                .spawn(make)
+                .expect("スレッドを起動できる"),
+        )
+    }
+}
+
+impl<T> Coming<T> {
+    /// 作るスレッドが panic していたら、ここで同じ panic を起こす。
+    pub fn get(&mut self) -> &T {
+        if let Self::Building(_) = self
+            && let Self::Building(thread) = std::mem::replace(self, Self::Taken)
+        {
+            *self = Self::Made(
+                thread
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            );
+        }
+        match self {
+            Self::Made(made) => made,
+            _ => unreachable!("受け取った"),
+        }
+    }
+
+    pub fn take(mut self) -> T {
+        self.get();
+        match self {
+            Self::Made(made) => made,
+            _ => unreachable!("受け取った"),
+        }
+    }
+}
+
+impl<T> std::fmt::Debug for Coming<T> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(match self {
+            Self::Made(_) => "Coming(made)",
+            _ => "Coming(building)",
+        })
     }
 }
 

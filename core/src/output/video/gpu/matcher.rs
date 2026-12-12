@@ -104,24 +104,6 @@ impl Matcher {
                 },
             ],
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("comb"),
-            source: wgpu::ShaderSource::Wgsl(shader::comb(depth, shape).into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("comb"),
-            bind_group_layouts: &[Some(&compute_layout)],
-            immediate_size: 0,
-        });
-        let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("comb"),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-
         let mut entries: Vec<wgpu::BindGroupLayoutEntry> = planes.to_vec();
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: shape.bindings() + 1,
@@ -137,14 +119,40 @@ impl Matcher {
             label: Some("match"),
             entries: &entries,
         });
-        let render = super::sheet::build(
-            device,
-            &layout,
-            shader::matched(depth, shape),
-            target,
-            None,
-            "match",
-        );
+        // 二つのパイプラインは、それぞれのスレッドで並べてコンパイルする。
+        let (compute, render) = std::thread::scope(|scope| {
+            let render = scope.spawn(|| {
+                super::sheet::build(
+                    device,
+                    &layout,
+                    shader::matched(depth, shape),
+                    target,
+                    None,
+                    "match",
+                )
+            });
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("comb"),
+                source: wgpu::ShaderSource::Wgsl(shader::comb(depth, shape).into()),
+            });
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("comb"),
+                bind_group_layouts: &[Some(&compute_layout)],
+                immediate_size: 0,
+            });
+            let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("comb"),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let render = render
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (compute, render)
+        });
         let combed = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("combed"),
             size: (WORDS * 4) as u64,

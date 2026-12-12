@@ -42,6 +42,7 @@ use std::sync::mpsc;
 
 use winit::event_loop::{ControlFlow, EventLoop};
 use zwcore::input::source::Source;
+use zwcore::thread::Coming;
 
 use audio::device as sound;
 use choice::{Choices, Render};
@@ -931,16 +932,20 @@ fn run(mut player: Player, choices: Choices, live: Option<Live>, keep: sound::Ke
         choices
     };
     // wgpu の Instance はここで作る。別の Instance で作ったサーフェスはアダプターから見えない。
-    let instance = (choices.render != Render::Gles).then(|| draw::instance_of(choices.backend));
+    // 作るのに時間がかかるので、裏で作り、その間にウィンドウを開く。
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(unused_mut))]
+    let mut instance = (choices.render != Render::Gles).then(|| {
+        let backend = choices.backend;
+        Coming::spawn("instance", move || draw::instance_of(backend))
+    });
     // auto で wgpu にハードウェアの GPU が無い（Vulkan がソフトウェアの llvmpipe だけなど）なら GLES 2.0 で描く。
     // GLES も開けなければ、ウィンドウを開いた後で wgpu に戻る（[`window::shell`]）。
     #[cfg(all(unix, not(target_os = "macos")))]
     let (choices, instance) = if choices.render == Render::Auto
         && choices.gpu.is_none()
-        && instance
-            .as_ref()
-            .is_some_and(|instance| !zwcore::output::video::gpu::Gpu::draws_on_hardware(instance))
-    {
+        && instance.as_mut().is_some_and(|instance| {
+            !zwcore::output::video::gpu::Gpu::draws_on_hardware(instance.get())
+        }) {
         tracing::info!("wgpu にハードウェアの GPU が無いので、GLES 2.0 でレンダリングする");
         let choices = Choices {
             auto_gles: true,
@@ -1040,7 +1045,7 @@ fn run(mut player: Player, choices: Choices, live: Option<Live>, keep: sound::Ke
             surface: None,
             #[cfg(target_os = "windows")]
             overlay: None,
-            instance: instance.clone(),
+            instance: None,
             panes,
             requests,
             proxy: proxy.clone(),

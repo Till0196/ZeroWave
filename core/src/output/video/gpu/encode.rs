@@ -261,6 +261,8 @@ impl Video {
             self.convert_direct(encoder);
         }
         let key = self.blit_key(size, shown);
+        // 二回に分けるなら、二回とも並べて作る。
+        self.begin_blit(key);
         self.prefetch_blit(key);
         // 大きく縮めるなら先に画素を残らず平均して縮める（[`reduce`]）。最近傍のときは通さない。
         if self.scaling.downscale != super::Scaler::Nearest
@@ -283,7 +285,7 @@ impl Video {
                 &self.device,
                 &self.queue,
                 encoder,
-                &self.blits[first].1,
+                &first,
                 &self.blit_layout,
                 &self.sampler,
                 &source,
@@ -306,8 +308,7 @@ impl Video {
             &self.sampler,
             &self.fit,
         );
-        let at = self.blit_for(key);
-        let pipeline = self.blits[at].1.clone();
+        let pipeline = self.blit_for(key);
         self.show_pass(encoder, view, onto, &pipeline, &group);
     }
 
@@ -369,35 +370,10 @@ impl Video {
         }
     }
 
-    fn blit_for(&mut self, key: Blit) -> usize {
-        if let Some(at) = self.blits.iter().position(|(have, _)| *have == key) {
-            return at;
-        }
-        if let Some(at) = self.blits_coming.iter().position(|(have, _)| *have == key) {
-            let (_, coming) = self.blits_coming.swap_remove(at);
-            if let Ok(pipeline) = coming.recv() {
-                self.blits.push((key, pipeline));
-                return self.blits.len() - 1;
-            }
-        }
-        let pipeline = sheet::build_specialised(
-            &self.device,
-            &self.blit_layout,
-            shader::blit().to_string(),
-            if key.pass == 1 {
-                split::FORMAT
-            } else {
-                self.target
-            },
-            "blit",
-            &[
-                ("UP", f64::from(key.up)),
-                ("DOWN", f64::from(key.down)),
-                ("PASS", f64::from(key.pass)),
-            ],
-        );
-        self.blits.push((key, pipeline));
-        self.blits.len() - 1
+    /// 表示のパイプライン（裏で作っていれば待つ）。
+    fn blit_for(&mut self, key: Blit) -> wgpu::RenderPipeline {
+        let at = self.begin_blit(key);
+        self.blits[at].1.get().clone()
     }
 
     /// いまと逆向きの表示のパイプラインを裏でビルドしておく（初めて要るときに映像が止まらないよう）。
@@ -416,35 +392,26 @@ impl Video {
                 pass: if (2..=5).contains(&down) { 2 } else { 0 },
             }
         };
-        if self.blits.iter().any(|(have, _)| *have == other)
-            || self.blits_coming.iter().any(|(have, _)| *have == other)
-        {
-            return;
+        self.begin_blit(other);
+    }
+
+    /// 表示のパイプラインを裏のスレッドでビルドし始める（二回に分けるなら一回目も）。`key` の位置を返す。
+    pub(super) fn begin_blit(&mut self, key: Blit) -> usize {
+        if key.pass == 2 {
+            self.begin_blit(Blit { pass: 1, ..key });
         }
-        let (to, from) = std::sync::mpsc::channel();
-        let device = self.device.clone();
-        let layout = self.blit_layout.clone();
+        if let Some(at) = self.blits.iter().position(|(have, _)| *have == key) {
+            return at;
+        }
         let target = self.target;
-        let spawned = std::thread::Builder::new()
-            .name(String::from("blit-prefetch"))
-            .spawn(move || {
-                let pipeline = sheet::build_specialised(
-                    &device,
-                    &layout,
-                    shader::blit().to_string(),
-                    target,
-                    "blit",
-                    &[
-                        ("UP", f64::from(other.up)),
-                        ("DOWN", f64::from(other.down)),
-                        ("PASS", f64::from(other.pass)),
-                    ],
-                );
-                let _ = to.send(pipeline);
-            });
-        if spawned.is_ok() {
-            self.blits_coming.push((other, from));
-        }
+        let coming = build_aside(
+            "blit",
+            &self.device,
+            &self.blit_layout,
+            move |device, layout| blit_pipeline(device, layout, target, key),
+        );
+        self.blits.push((key, coming));
+        self.blits.len() - 1
     }
 
     pub(super) fn finish_output(&mut self, encoded: Encoded, consume: bool) -> Shown {
@@ -536,4 +503,25 @@ impl Video {
         let t = y - 2.0 * y * top;
         [l, t - 2.0 * y * tall, l + 2.0 * x * wide, t]
     }
+}
+
+/// 一回目のパスは中間のテクスチャー（[`split::FORMAT`]）へ、ほかはサーフェスへ描く。
+fn blit_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    target: wgpu::TextureFormat,
+    key: Blit,
+) -> wgpu::RenderPipeline {
+    sheet::build_specialised(
+        device,
+        layout,
+        shader::blit().to_string(),
+        if key.pass == 1 { split::FORMAT } else { target },
+        "blit",
+        &[
+            ("UP", f64::from(key.up)),
+            ("DOWN", f64::from(key.down)),
+            ("PASS", f64::from(key.pass)),
+        ],
+    )
 }

@@ -227,6 +227,18 @@ impl Stage {
         self.volume_hold = file.osd.fade.max(1) as f32;
         self.osd_prefs = ui::overlay::osd::Prefs::of(&file.osd);
         self.no_sleep = file.general.no_sleep;
+        if let Some(live) = self.live.as_mut() {
+            live.supply.hand();
+        }
+        // ソースへの接続は別のスレッドなので、GPU を開くのを待たずに始める。
+        // 録画から起動したなら、放送のソースは再生モードを抜けるときに起動する。
+        #[cfg(target_os = "macos")]
+        let later = self.player_mode || crate::window::mac_open::handed();
+        #[cfg(not(target_os = "macos"))]
+        let later = self.player_mode;
+        if !later && let Some(starting) = self.live.as_mut().and_then(|live| live.starting.take()) {
+            self.start_source(starting);
+        }
         let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.open_painter()));
         let opened = opened.unwrap_or_else(|panic| {
             crate::draw::settle_panic(panic, self.device().as_ref());
@@ -248,17 +260,6 @@ impl Stage {
                 self.panes
                     .say(ToPanes::Open(crate::window::sub::Which::Settings));
             }
-        }
-        if let Some(live) = self.live.as_mut() {
-            live.supply.hand();
-        }
-        // 録画から起動したなら、放送のソースは再生モードを抜けるときに起動する。
-        #[cfg(target_os = "macos")]
-        let later = self.player_mode || crate::window::mac_open::handed();
-        #[cfg(not(target_os = "macos"))]
-        let later = self.player_mode;
-        if !later && let Some(starting) = self.live.as_mut().and_then(|live| live.starting.take()) {
-            self.start_source(starting);
         }
         // Only now: which decoder a coding gets depends on what was just opened.
         self.player.start();
