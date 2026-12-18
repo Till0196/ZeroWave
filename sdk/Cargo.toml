@@ -49,7 +49,7 @@ memmap2 = { version = "0.9", optional = true }
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }
 
 # ホストの wgpu と同じ版にする。glsl-in だけではビルドできないので wgsl-in も要る（naga 側の cfg の取りこぼし）。
-naga = { version = "30", default-features = false, features = ["glsl-in", "wgsl-in", "wgsl-out"], optional = true }
+naga = { version = "31", default-features = false, features = ["glsl-in", "wgsl-in", "wgsl-out"], optional = true }
 
 # `zw_sock_v1` の名前付きパイプ（ホスト側だけ）。windows クレートはほかの OS ではビルドできない。
 [target.'cfg(windows)'.dependencies]
