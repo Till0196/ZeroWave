@@ -464,44 +464,34 @@ fn read(text: &str) -> Titled {
     out
 }
 
-/// 囲み文字の中の文字。知らないものは `None`。
-fn inside(letter: char) -> Option<&'static str> {
-    let mut spelled = [0u8; 4];
-    if let Some(attr) = attribute_of(letter.encode_utf8(&mut spelled)) {
-        return Some(attr.label);
-    }
-    Some(match letter {
-        '🈗' => "天",
-        '🈘' => "交",
-        '🈙' => "映",
-        '🈛' => "料",
-        '🈁' => "ココ",
-        '🈂' => "サ",
-        _ => return None,
-    })
-}
-
 /// 記号の囲み文字を `[字]` のような括弧書きに（バッジを置けない一行の欄に）。
 pub fn bracketed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for letter in text.chars() {
         if !is_squared(letter) {
             out.push(letter);
-        } else if let Some(plain) = inside(letter) {
-            out.push_str(&format!("[{plain}]"));
+            continue;
         }
-    }
-    out
-}
-
-/// 番組説明の囲み文字を括弧書きに。知らない囲み文字はそのまま残す。
-pub fn described(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match inside(letter).filter(|_| is_squared(letter)) {
-            Some(plain) => out.push_str(&format!("[{plain}]")),
-            None => out.push(letter),
+        let mut spelled = [0u8; 4];
+        let plain = match attribute_of(letter.encode_utf8(&mut spelled)) {
+            Some(attr) => attr.label,
+            None => match letter {
+                '🈗' => "天",
+                '🈘' => "交",
+                '🈙' => "映",
+                '🈛' => "料",
+                '🈁' => "ココ",
+                '🈂' => "サ",
+                '🈚' => "無",
+                _ => "",
+            },
+        };
+        if plain.is_empty() {
+            continue;
         }
+        out.push('[');
+        out.push_str(plain);
+        out.push(']');
     }
     out
 }
@@ -899,13 +889,6 @@ mod tests {
     #[test]
     fn a_repeated_letter_repeats() {
         assert_eq!(spelled("🈑番組🈑"), "<字>番組<字>");
-    }
-
-    #[test]
-    fn a_description_keeps_its_letters() {
-        assert_eq!(described("🈖音声解説あり🈑"), "[解]音声解説あり[字]");
-        assert_eq!(described("第一部(前)【解】"), "第一部(前)【解】");
-        assert_eq!(described("🄰🈗"), "🄰[天]");
     }
 
     #[test]

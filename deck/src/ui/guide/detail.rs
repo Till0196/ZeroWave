@@ -415,13 +415,10 @@ fn sections(programme: &Programme) -> Vec<(String, String)> {
     let mut out = Vec::new();
 
     if !programme.detail.is_empty() {
-        out.push((
-            String::new(),
-            crate::ui::text::badges::described(&programme.detail),
-        ));
+        out.push((String::new(), programme.detail.clone()));
     }
     for (heading, value) in zwcore::guide::extended_of(programme).iter() {
-        out.push((heading.clone(), crate::ui::text::badges::described(value)));
+        out.push((heading.clone(), value.clone()));
     }
 
     let genres: Vec<String> = programme

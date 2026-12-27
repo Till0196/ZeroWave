@@ -205,7 +205,7 @@ pub fn cell(
     {
         let detail = super::laid(
             &painter,
-            &crate::ui::text::badges::described(&programme.detail),
+            &programme.detail,
             crate::ui::text::font::guide(size),
             detail_colour,
             width,

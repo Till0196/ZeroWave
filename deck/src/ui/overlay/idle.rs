@@ -230,14 +230,7 @@ pub fn show(ui: &mut Ui, frame: Rect, idle: &Idle) {
     }
 
     if !programme.detail.is_empty() {
-        let galley = block(
-            crate::ui::text::badges::described(&programme.detail),
-            12.5,
-            TEXT,
-            COLUMN,
-            2,
-            1.75,
-        );
+        let galley = block(programme.detail.clone(), 12.5, TEXT, COLUMN, 2, 1.75);
         painter.galley(at(LEFT, DETAIL_TOP), galley, TEXT);
     }
 

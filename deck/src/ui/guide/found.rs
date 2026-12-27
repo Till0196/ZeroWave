@@ -572,7 +572,7 @@ fn summary(hit: &Hit) -> String {
     } else {
         programme.detail.as_str()
     };
-    badges::described(text).replace(['\n', '\r'], " ")
+    text.replace(['\n', '\r'], " ")
 }
 
 fn results(
@@ -930,14 +930,14 @@ fn side_pane(
                     );
                     ui.label(job);
                 };
-                let detail = badges::described(&programme.detail);
+                let detail = &programme.detail;
                 if !detail.trim().is_empty() {
-                    paragraph(ui, &detail, skin.title);
+                    paragraph(ui, detail, skin.title);
                 }
                 for (head, body) in zwcore::guide::extended_of(programme).iter() {
                     ui.add_space(4.0);
                     paragraph(ui, head, skin.day_text);
-                    paragraph(ui, &badges::described(body), skin.title);
+                    paragraph(ui, body, skin.title);
                 }
             });
     }
