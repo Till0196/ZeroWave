@@ -634,7 +634,7 @@ impl Stage {
                     format!(
                         "{}　{}",
                         zwcore::guide::airtime(start, programme.ends()),
-                        ui::text::badges::titled(&programme.title, &programme.detail).name
+                        ui::text::badges::titled(&programme.title).name
                     ),
                 ))
             })
@@ -664,7 +664,7 @@ impl Stage {
                         format!(
                             "{}　{}",
                             clock_text(start),
-                            ui::text::badges::titled(&programme.title, &programme.detail).name
+                            ui::text::badges::titled(&programme.title).name
                         ),
                     )
                 });
@@ -1105,7 +1105,7 @@ pub(super) fn osd_of(
         let now = guide.at(tuning.key, guide.now_or_machine());
         return ui::overlay::osd::Osd {
             title: now
-                .map(|programme| ui::text::badges::titled(&programme.title, &programme.detail))
+                .map(|programme| ui::text::badges::titled(&programme.title))
                 .unwrap_or_default(),
             clock,
             remote_key: service.and_then(|service| service.remote_key),
@@ -1164,7 +1164,7 @@ pub(super) fn osd_of(
     });
     ui::overlay::osd::Osd {
         title: now
-            .map(|programme| ui::text::badges::titled(&programme.title, &programme.detail))
+            .map(|programme| ui::text::badges::titled(&programme.title))
             .unwrap_or_default(),
         clock,
         remote_key: service.and_then(|service| service.remote_key),

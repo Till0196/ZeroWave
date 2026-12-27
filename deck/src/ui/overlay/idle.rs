@@ -181,7 +181,7 @@ pub fn show(ui: &mut Ui, frame: Rect, idle: &Idle) {
         &format!("{}　ラジオ", idle.band),
     );
 
-    let title = crate::ui::text::badges::titled(&programme.title, &programme.detail);
+    let title = crate::ui::text::badges::titled(&programme.title);
     let galley = block(title.name.clone(), 24.0, TEXT, COLUMN, 1, 1.4);
     painter.galley(at(LEFT, TITLE_TOP), galley, TEXT);
 
@@ -231,7 +231,7 @@ pub fn show(ui: &mut Ui, frame: Rect, idle: &Idle) {
 
     if !programme.detail.is_empty() {
         let galley = block(
-            crate::ui::text::badges::cleaned(&programme.detail),
+            crate::ui::text::badges::described(&programme.detail),
             12.5,
             TEXT,
             COLUMN,

@@ -187,7 +187,7 @@ fn body(
     let mut at = inner.top();
     let mut native = Vec::new();
 
-    let titled = crate::ui::text::badges::titled(&detail.programme.title, &detail.programme.detail);
+    let titled = crate::ui::text::badges::titled(&detail.programme.title);
     let title_font = crate::ui::text::font::guide(detail::TITLE_SIZE);
     let title_room = inner.width();
     if native_text {
@@ -198,15 +198,27 @@ fn body(
             body.push_str(&format!("{MARK_OPEN}{}{MARK_CLOSE}", attr.label));
             marks.push((attr.label.to_owned(), attr.colour));
         };
-        for attr in &titled.pre {
-            mark(&mut body, attr);
-            body.push(' ');
+        // 記号と隣の文字の間は空ける。
+        let spaced = |body: &mut String, next: &str| {
+            if !body.is_empty()
+                && !next.is_empty()
+                && !body.ends_with(char::is_whitespace)
+                && !next.starts_with(char::is_whitespace)
+            {
+                body.push(' ');
+            }
+            body.push_str(next);
+        };
+        let mut from = 0;
+        for found in &titled.marks {
+            spaced(&mut body, &titled.name[from..found.at]);
+            from = found.at;
+            if !body.is_empty() && !body.ends_with(char::is_whitespace) {
+                body.push(' ');
+            }
+            mark(&mut body, &found.attr);
         }
-        body.push_str(&titled.name);
-        for attr in &titled.post {
-            body.push(' ');
-            mark(&mut body, attr);
-        }
+        spaced(&mut body, &titled.name[from..]);
         let measured: String = body
             .chars()
             .filter(|c| *c != MARK_OPEN && *c != MARK_CLOSE)
@@ -405,11 +417,11 @@ fn sections(programme: &Programme) -> Vec<(String, String)> {
     if !programme.detail.is_empty() {
         out.push((
             String::new(),
-            crate::ui::text::badges::cleaned(&programme.detail),
+            crate::ui::text::badges::described(&programme.detail),
         ));
     }
     for (heading, value) in zwcore::guide::extended_of(programme).iter() {
-        out.push((heading.clone(), value.clone()));
+        out.push((heading.clone(), crate::ui::text::badges::described(value)));
     }
 
     let genres: Vec<String> = programme

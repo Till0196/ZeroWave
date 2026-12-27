@@ -572,7 +572,7 @@ fn summary(hit: &Hit) -> String {
     } else {
         programme.detail.as_str()
     };
-    badges::cleaned(text).replace(['\n', '\r'], " ")
+    badges::described(text).replace(['\n', '\r'], " ")
 }
 
 fn results(
@@ -737,39 +737,52 @@ fn one_row(
 
     let genre_left = rect.right() - epg::FOUND_PAD - epg::FOUND_GENRE;
     let room = (genre_left - epg::FOUND_GAP - x).max(0.0);
-    let titled = badges::titled(&programme.title, &programme.detail);
+    let titled = badges::titled(&programme.title);
     let size = epg::FOUND_TITLE_SIZE;
     let look = badges::Look::Coloured;
-    let pre = badges::width(&painter, &titled.pre, size, look);
-    let post = badges::width(&painter, &titled.post, size, look);
+    let (lead, inner, tail) = titled.split();
+    let ends =
+        badges::width(&painter, lead, size, look) + badges::width(&painter, tail, size, look);
     let title_top = rect.top() + 7.0;
-    let galley = painter.layout_job(marked(
+    let job = marked(
         &titled.name,
         query,
         font(size),
         title_colour,
         skin.found_mark,
-        (room - pre - post).max(0.0),
+        (room - ends).max(0.0),
         1,
         None,
-    ));
+    );
+    let galley = badges::lay(&painter, job, inner, size, look);
     let title_middle = title_top + galley.size().y / 2.0;
     let mut at = badges::draw(
         &painter,
         pos2(x, title_middle),
-        &titled.pre,
+        lead,
         size,
         look,
         title_colour,
         fade,
     );
     painter.galley(pos2(at, title_top), galley.clone(), title_colour);
+    badges::draw_laid(
+        &painter,
+        pos2(at, title_top),
+        &galley,
+        inner,
+        size,
+        look,
+        title_colour,
+        fade,
+        |_| title_middle,
+    );
     at += galley.size().x;
-    if !titled.post.is_empty() {
+    if !tail.is_empty() {
         badges::draw(
             &painter,
             pos2(at + 3.0, title_middle),
-            &titled.post,
+            tail,
             size,
             look,
             title_colour,
@@ -868,7 +881,7 @@ fn side_pane(
     );
     y = mark.bottom() + 10.0;
 
-    let titled = badges::titled(&programme.title, &programme.detail);
+    let titled = badges::titled(&programme.title);
     y += badges::draw_wrapped(
         &painter,
         pos2(inner.left(), y),
@@ -917,14 +930,14 @@ fn side_pane(
                     );
                     ui.label(job);
                 };
-                let detail = badges::cleaned(&programme.detail);
+                let detail = badges::described(&programme.detail);
                 if !detail.trim().is_empty() {
                     paragraph(ui, &detail, skin.title);
                 }
                 for (head, body) in zwcore::guide::extended_of(programme).iter() {
                     ui.add_space(4.0);
                     paragraph(ui, head, skin.day_text);
-                    paragraph(ui, body, skin.title);
+                    paragraph(ui, &badges::described(body), skin.title);
                 }
             });
     }

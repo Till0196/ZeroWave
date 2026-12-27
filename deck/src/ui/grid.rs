@@ -138,7 +138,7 @@ pub fn cell(
     let left = rect.left() + style.pad;
     let width = rect.width() - style.pad * 2.0;
     let mut at = rect.top() + style.top_pad;
-    let titled = crate::ui::text::badges::titled(&programme.title, &programme.detail);
+    let titled = crate::ui::text::badges::titled(&programme.title);
     let minute_of = |start: Moment| {
         let (_, _, _, _, minute, _) = civil(zwcore::guide::shown(start));
         format!("{minute:02}")
@@ -205,7 +205,7 @@ pub fn cell(
     {
         let detail = super::laid(
             &painter,
-            &crate::ui::text::badges::cleaned(&programme.detail),
+            &crate::ui::text::badges::described(&programme.detail),
             crate::ui::text::font::guide(size),
             detail_colour,
             width,
