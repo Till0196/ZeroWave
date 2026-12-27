@@ -146,7 +146,7 @@ fn summary(
     y += look::INFO_LOGO_HEIGHT + look::INFO_GAP;
 
     if y + look::INFO_TITLE_LEADING <= limit {
-        let titled = crate::ui::text::badges::titled(&programme.title, &programme.detail);
+        let titled = crate::ui::text::badges::titled(&programme.title);
         let title_font = font::guide(look::INFO_TITLE_SIZE);
         if wrap_title {
             let used = crate::ui::text::badges::draw_wrapped(
@@ -333,10 +333,7 @@ fn genres(programme: &Programme) -> String {
 fn entries(programme: &Programme) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if !programme.detail.is_empty() {
-        out.push((
-            String::new(),
-            crate::ui::text::badges::cleaned(&programme.detail),
-        ));
+        out.push((String::new(), programme.detail.clone()));
     }
     for (heading, value) in zwcore::guide::extended_of(programme).iter() {
         out.push((heading.clone(), value.clone()));
@@ -352,7 +349,7 @@ fn next_text(next: &Programme) -> String {
             format!("{hour}:{minute:02}")
         })
         .unwrap_or_default();
-    let title = crate::ui::text::badges::titled(&next.title, &next.detail).name;
+    let title = crate::ui::text::badges::titled(&next.title).name;
     if start.is_empty() {
         title
     } else {

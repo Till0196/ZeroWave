@@ -1,10 +1,14 @@
 // Copyright 2026 Till0196
 // SPDX-License-Identifier: Apache-2.0
 
-//! 番組名に付く記号（🈑 🈔 🈞 …）を、番組名から取り除いてバッジとして表示する。
+//! 番組名に付く記号（🈑 🈔 🈞 …）を、番組名の中の同じ位置にバッジとして表示する。
 //! 「無」の足し引きはせず、局が書いた記号をそのまま出す。
 
-use egui::{Color32, FontId, Pos2, Rect, pos2, vec2};
+use std::sync::Arc;
+
+use egui::epaint::text::PlacedRow;
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
+use egui::{Color32, FontId, Galley, Pos2, Rect, pos2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attr {
@@ -12,14 +16,22 @@ pub struct Attr {
     /// バッジにポインターを重ねたときに出す説明。
     pub means: &'static str,
     pub colour: Color32,
-    pub before: bool,
+}
+
+/// 番組名のどこにどの記号があるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    /// [`Titled::name`] の中のバイト位置。
+    pub at: usize,
+    pub attr: Attr,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Titled {
-    pub pre: Vec<Attr>,
+    /// 記号を除いた番組名。
     pub name: String,
-    pub post: Vec<Attr>,
+    /// 書かれた順。
+    pub marks: Vec<Mark>,
 }
 
 impl Titled {
@@ -28,6 +40,15 @@ impl Titled {
             name: name.to_owned(),
             ..Self::default()
         }
+    }
+
+    /// 番組名の前、途中、後ろの記号。
+    pub fn split(&self) -> (&[Mark], &[Mark], &[Mark]) {
+        let (lead, rest) = self
+            .marks
+            .split_at(self.marks.partition_point(|mark| mark.at == 0));
+        let (inner, tail) = rest.split_at(rest.partition_point(|mark| mark.at < self.name.len()));
+        (lead, inner, tail)
     }
 }
 
@@ -54,7 +75,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "新",
             means: "新番組",
             colour: FOREST3,
-            before: true,
         },
     ),
     (
@@ -63,7 +83,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "再",
             means: "再放送",
             colour: CERULEAN3,
-            before: true,
         },
     ),
     (
@@ -72,7 +91,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "終",
             means: "最終回",
             colour: VERMILION3,
-            before: true,
         },
     ),
     (
@@ -81,7 +99,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "生",
             means: "生放送",
             colour: ROSE4,
-            before: true,
         },
     ),
     (
@@ -90,7 +107,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "多",
             means: "音声多重放送",
             colour: ROSE3,
-            before: false,
         },
     ),
     (
@@ -99,7 +115,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "解",
             means: "音声解説",
             colour: SEPIA4,
-            before: false,
         },
     ),
     (
@@ -108,7 +123,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "初",
             means: "初回放送",
             colour: LIME3,
-            before: false,
         },
     ),
     (
@@ -117,7 +131,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "手",
             means: "手話通訳放送",
             colour: SEPIA3,
-            before: false,
         },
     ),
     (
@@ -126,7 +139,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "字",
             means: "字幕放送",
             colour: GRAY3,
-            before: false,
         },
     ),
     (
@@ -135,7 +147,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "デ",
             means: "番組連動データ放送",
             colour: VIOLET3,
-            before: false,
         },
     ),
     (
@@ -144,7 +155,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "双",
             means: "双方向放送",
             colour: VIOLET3,
-            before: false,
         },
     ),
     (
@@ -153,7 +163,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "二",
             means: "二ヶ国語放送",
             colour: GOLD3,
-            before: false,
         },
     ),
     (
@@ -162,7 +171,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "無",
             means: "無料放送",
             colour: TURQUOISE3,
-            before: false,
         },
     ),
     (
@@ -171,7 +179,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "前",
             means: "前編",
             colour: GRAY2,
-            before: false,
         },
     ),
     (
@@ -180,7 +187,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "後",
             means: "後編",
             colour: GRAY2,
-            before: false,
         },
     ),
     (
@@ -189,7 +195,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "配",
             means: "インターネット同時配信",
             colour: TURQUOISE3,
-            before: false,
         },
     ),
     (
@@ -198,7 +203,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "SS",
             means: "サラウンドステレオ",
             colour: GRAY2,
-            before: false,
         },
     ),
     (
@@ -207,7 +211,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "PPV",
             means: "PPV",
             colour: GRAY2,
-            before: false,
         },
     ),
     (
@@ -216,7 +219,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "3D",
             means: "3Dテレビ放送",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -225,7 +227,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "2nd Screen",
             means: "セカンドスクリーン",
             colour: TURQUOISE3,
-            before: false,
         },
     ),
     (
@@ -234,7 +235,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "2K",
             means: "2K放送",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -243,7 +243,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "4K",
             means: "4K放送",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -252,7 +251,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "8K",
             means: "8K放送",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -261,7 +259,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "5.1ch",
             means: "5.1chサラウンド音声",
             colour: VIOLET3,
-            before: false,
         },
     ),
     (
@@ -270,7 +267,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "7.1ch",
             means: "7.1chサラウンド音声",
             colour: VIOLET3,
-            before: false,
         },
     ),
     (
@@ -279,7 +275,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "22.2ch",
             means: "22.2chサラウンド音声",
             colour: VIOLET3,
-            before: false,
         },
     ),
     (
@@ -288,7 +283,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "60P",
             means: "60Hzプログレッシブスキャン放送",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -297,7 +291,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "120P",
             means: "120Hzプログレッシブスキャン放送",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -306,7 +299,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "d",
             means: "データ放送",
             colour: TURQUOISE3,
-            before: false,
         },
     ),
     (
@@ -315,7 +307,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "HC",
             means: "Hybridcast",
             colour: TURQUOISE3,
-            before: false,
         },
     ),
     (
@@ -324,7 +315,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "HDR",
             means: "HDR",
             colour: GOLD3,
-            before: false,
         },
     ),
     (
@@ -333,7 +323,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "Hi-Res",
             means: "ハイレゾ音声",
             colour: VIOLET3,
-            before: false,
         },
     ),
     (
@@ -342,7 +331,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "Lossless",
             means: "ロスレス音声",
             colour: VIOLET3,
-            before: false,
         },
     ),
     (
@@ -351,7 +339,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "SHV",
             means: "SHV放送",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -360,7 +347,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "UHD",
             means: "UHDTV",
             colour: CERULEAN3,
-            before: false,
         },
     ),
     (
@@ -369,7 +355,6 @@ const ATTRIBUTES: &[(&[&str], Attr)] = &[
             label: "VOD",
             means: "VOD",
             colour: TURQUOISE3,
-            before: false,
         },
     ),
 ];
@@ -447,56 +432,36 @@ fn attribute_of(spelling: &str) -> Option<&'static Attr> {
         .map(|(_, attr)| attr)
 }
 
-fn attributes_in(text: &str, into: &mut Vec<&'static Attr>) {
-    let mut push = |attr: &'static Attr| {
-        if !into.iter().any(|known| known.label == attr.label) {
-            into.push(attr);
-        }
-    };
+/// 記号を除いた文字列と、記号のあった位置。
+fn read(text: &str) -> Titled {
+    let mut out = Titled::default();
     let mut rest = text;
     while !rest.is_empty() {
-        if let Some((attr, len)) = legacy_at(rest) {
-            if let Some(attr) = attribute_of(attr) {
-                push(attr);
-            }
-            rest = &rest[len..];
-            continue;
-        }
-        if let Some((attr, len)) = substituted_at(rest) {
-            push(attr);
-            rest = &rest[len..];
-            continue;
-        }
-        let letter = rest.chars().next().unwrap_or('\0');
-        if is_attribute_letter(letter) {
+        let (attr, len) = if let Some((label, len)) = legacy_at(rest) {
+            (attribute_of(label), len)
+        } else if let Some((attr, len)) = substituted_at(rest) {
+            (Some(attr), len)
+        } else {
+            let letter = rest.chars().next().unwrap_or('\0');
             let mut spelled = [0u8; 4];
-            if let Some(attr) = attribute_of(letter.encode_utf8(&mut spelled)) {
-                push(attr);
+            let attr = is_attribute_letter(letter)
+                .then(|| attribute_of(letter.encode_utf8(&mut spelled)))
+                .flatten();
+            if !is_squared(letter) {
+                // タブは記号の場所取りに使う。
+                out.name.push(if letter == SLOT { ' ' } else { letter });
             }
+            (attr, letter.len_utf8())
+        };
+        if let Some(attr) = attr {
+            out.marks.push(Mark {
+                at: out.name.len(),
+                attr: *attr,
+            });
         }
-        rest = &rest[letter.len_utf8()..];
+        rest = &rest[len..];
     }
-}
-
-pub fn stripped_name(title: &str) -> String {
-    let mut out = String::with_capacity(title.len());
-    let mut rest = title;
-    while !rest.is_empty() {
-        if let Some((_, len)) = legacy_at(rest) {
-            rest = &rest[len..];
-            continue;
-        }
-        if let Some((_, len)) = substituted_at(rest) {
-            rest = &rest[len..];
-            continue;
-        }
-        let letter = rest.chars().next().unwrap_or('\0');
-        if !is_squared(letter) {
-            out.push(letter);
-        }
-        rest = &rest[letter.len_utf8()..];
-    }
-    out.trim().to_owned()
+    out
 }
 
 /// 記号の囲み文字を `[字]` のような括弧書きに（バッジを置けない一行の欄に）。
@@ -531,22 +496,15 @@ pub fn bracketed(text: &str) -> String {
     out
 }
 
-pub fn cleaned(text: &str) -> String {
-    text.chars()
-        .filter(|letter| !is_attribute_letter(*letter))
-        .collect()
-}
-
-pub fn titled(title: &str, detail: &str) -> Titled {
-    let mut found: Vec<&'static Attr> = Vec::new();
-    attributes_in(title, &mut found);
-    attributes_in(detail, &mut found);
-    let (pre, post): (Vec<&Attr>, Vec<&Attr>) = found.iter().partition(|attr| attr.before);
-    Titled {
-        pre: pre.into_iter().copied().collect(),
-        name: stripped_name(title),
-        post: post.into_iter().copied().collect(),
+/// 記号は番組名に書かれた位置に。
+pub fn titled(title: &str) -> Titled {
+    let mut out = read(title);
+    let lead = out.name.len() - out.name.trim_start().len();
+    out.name = out.name.trim().to_owned();
+    for mark in &mut out.marks {
+        mark.at = mark.at.saturating_sub(lead).min(out.name.len());
     }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -584,11 +542,11 @@ impl Metrics {
     }
 }
 
-pub fn width(painter: &egui::Painter, attrs: &[Attr], size: f32, look: Look) -> f32 {
+pub fn width(painter: &egui::Painter, marks: &[Mark], size: f32, look: Look) -> f32 {
     let metrics = Metrics::of(size, look);
-    attrs
+    marks
         .iter()
-        .map(|attr| {
+        .map(|Mark { attr, .. }| {
             let galley =
                 painter.layout_no_wrap(attr.label.to_owned(), metrics.font.clone(), Color32::WHITE);
             galley.size().x + metrics.pad_x * 2.0 + metrics.gap
@@ -600,7 +558,7 @@ pub fn width(painter: &egui::Painter, attrs: &[Attr], size: f32, look: Look) -> 
 pub fn draw(
     painter: &egui::Painter,
     at: Pos2,
-    attrs: &[Attr],
+    marks: &[Mark],
     size: f32,
     look: Look,
     ink: Color32,
@@ -608,7 +566,7 @@ pub fn draw(
 ) -> f32 {
     let metrics = Metrics::of(size, look);
     let mut x = at.x;
-    for attr in attrs {
+    for Mark { attr, .. } in marks {
         let text = match look {
             Look::Coloured => Color32::WHITE,
             Look::Outlined => ink,
@@ -645,6 +603,123 @@ pub fn draw(
     x
 }
 
+/// 番組名の途中で、記号の場所を空けておく文字。どのフォントでも幅があり、何も描かれない。
+const SLOT: char = '\t';
+
+/// 文字のすぐ後ろの記号か。
+fn follows_text(marks: &[Mark], index: usize) -> bool {
+    let at = marks[index].at;
+    at > 0 && (index == 0 || marks[index - 1].at != at)
+}
+
+/// `job`（文字列は番組名そのまま）の `marks` の位置に、記号の幅の [`SLOT`] を入れて並べる。
+pub fn lay(
+    painter: &egui::Painter,
+    job: LayoutJob,
+    marks: &[Mark],
+    size: f32,
+    look: Look,
+) -> Arc<Galley> {
+    if marks.is_empty() {
+        return painter.layout_job(job);
+    }
+    const SAMPLE: f32 = 100.0;
+    let gap = Metrics::of(size, look).gap;
+    let mut laid = LayoutJob {
+        text: String::new(),
+        sections: Vec::new(),
+        ..job.clone()
+    };
+    let slot = |laid: &mut LayoutJob, index: usize, format: &TextFormat| {
+        let mut room = width(painter, &marks[index..=index], size, look);
+        if follows_text(marks, index) {
+            room += gap;
+        }
+        let family = format.font_id.family.clone();
+        let sample = painter
+            .layout_no_wrap(
+                SLOT.to_string(),
+                FontId::new(SAMPLE, family.clone()),
+                Color32::TRANSPARENT,
+            )
+            .size()
+            .x
+            .max(1.0);
+        laid.append(
+            SLOT.encode_utf8(&mut [0u8; 4]),
+            0.0,
+            TextFormat {
+                font_id: FontId::new(room * SAMPLE / sample, family),
+                // 幅に合わせた文字の大きさで行を高くしない。
+                line_height: format.line_height.or(Some(1.0)),
+                ..Default::default()
+            },
+        );
+    };
+    let mut next = 0;
+    for section in &job.sections {
+        let range = section.byte_range.start.0..section.byte_range.end.0;
+        let mut from = range.start;
+        while next < marks.len() && marks[next].at < range.end {
+            let at = marks[next].at;
+            if at > from {
+                laid.append(&job.text[from..at], 0.0, section.format.clone());
+                from = at;
+            }
+            slot(&mut laid, next, &section.format);
+            next += 1;
+        }
+        if from < range.end {
+            laid.append(&job.text[from..range.end], 0.0, section.format.clone());
+        }
+    }
+    if let Some(last) = job.sections.last() {
+        for index in next..marks.len() {
+            slot(&mut laid, index, &last.format);
+        }
+    }
+    painter.layout_job(laid)
+}
+
+/// [`lay`] が空けた場所に記号を描く。省略された所の記号は描かない。`middle` は行の縦の中心。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_laid(
+    painter: &egui::Painter,
+    at: Pos2,
+    galley: &Galley,
+    marks: &[Mark],
+    size: f32,
+    look: Look,
+    ink: Color32,
+    opacity: f32,
+    middle: impl Fn(&PlacedRow) -> f32,
+) {
+    let gap = Metrics::of(size, look).gap;
+    let slots = galley.rows.iter().flat_map(|row| {
+        row.glyphs
+            .iter()
+            .filter(|glyph| glyph.chr == SLOT)
+            .map(move |glyph| (row, glyph.pos.x))
+    });
+    for (index, (row, x)) in slots.enumerate().take(marks.len()) {
+        // 行の先頭に来た記号は左端に揃える。
+        let lead = if x > 0.0 && follows_text(marks, index) {
+            gap
+        } else {
+            0.0
+        };
+        draw(
+            painter,
+            pos2(at.x + row.pos.x + x + lead, middle(row)),
+            &marks[index..=index],
+            size,
+            look,
+            ink,
+            opacity,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_line(
     painter: &egui::Painter,
@@ -657,10 +732,19 @@ pub fn draw_line(
     opacity: f32,
 ) -> f32 {
     let size = font.size;
-    let pre = width(painter, &titled.pre, size, look);
-    let post = width(painter, &titled.post, size, look);
-    let name_room = (width_room - pre - post).max(0.0);
-    let name = crate::ui::one_line(painter, &titled.name, font, colour, name_room, 0.0);
+    let (lead, inner, tail) = titled.split();
+    // 番組名を省略しても、前と後ろの記号は残す。
+    let ends = width(painter, lead, size, look) + width(painter, tail, size, look);
+    let mut job = LayoutJob::single_section(
+        titled.name.clone(),
+        TextFormat {
+            font_id: font,
+            color: colour,
+            ..Default::default()
+        },
+    );
+    job.wrap = TextWrapping::truncate_at_width((width_room - ends).max(0.0));
+    let name = lay(painter, job, inner, size, look);
     let y = crate::ui::seat_em(&name, at.y - size / 2.0, size);
     // 名前のインク部分の中央に揃える（文字の枠だとフォントによって浮いて見える）。
     let middle = if name.mesh_bounds.is_positive() {
@@ -671,30 +755,33 @@ pub fn draw_line(
     let mut x = draw(
         painter,
         pos2(at.x, middle),
-        &titled.pre,
+        lead,
         size,
         look,
         colour,
         opacity,
     );
     painter.galley(pos2(x, y), name.clone(), colour);
+    draw_laid(
+        painter,
+        pos2(x, y),
+        &name,
+        inner,
+        size,
+        look,
+        colour,
+        opacity,
+        |_| middle,
+    );
     x += name.size().x;
-    if !titled.post.is_empty() {
+    if !tail.is_empty() {
         x += Metrics::of(size, look).gap;
-        x = draw(
-            painter,
-            pos2(x, middle),
-            &titled.post,
-            size,
-            look,
-            colour,
-            opacity,
-        );
+        x = draw(painter, pos2(x, middle), tail, size, look, colour, opacity);
     }
     x
 }
 
-/// 前のバッジは一行目の先頭、後ろのバッジは最後の行の末尾に。使った高さを返す。
+/// 記号も文字と一緒に折り返す。使った高さを返す。
 pub fn draw_wrapped(
     painter: &egui::Painter,
     at: Pos2,
@@ -706,119 +793,152 @@ pub fn draw_wrapped(
 ) -> f32 {
     let size = font.size;
     let look = Look::Coloured;
-    let pre = width(painter, &titled.pre, size, look);
-    let mut job = egui::text::LayoutJob::single_section(
+    let mut job = LayoutJob::single_section(
         titled.name.clone(),
-        egui::TextFormat {
+        TextFormat {
             font_id: font,
             color: colour,
             line_height: Some(leading),
             ..Default::default()
         },
     );
-    job.sections[0].leading_space = pre;
     job.wrap.max_width = width_room;
-    let galley = painter.layout_job(job);
-    let ink_middle = |row: &egui::epaint::text::PlacedRow| {
-        let bounds = row.visuals.mesh_bounds;
-        if bounds.is_positive() {
-            at.y + row.pos.y + bounds.center().y
-        } else {
-            at.y + row.pos.y + leading / 2.0
-        }
-    };
-    let first_middle = galley
-        .rows
-        .first()
-        .map(ink_middle)
-        .unwrap_or(at.y + leading / 2.0);
-    draw(
+    let galley = lay(painter, job, &titled.marks, size, look);
+    painter.galley(at, galley.clone(), colour);
+    draw_laid(
         painter,
-        pos2(at.x, first_middle),
-        &titled.pre,
+        at,
+        &galley,
+        &titled.marks,
         size,
         look,
         colour,
         1.0,
+        |row| {
+            let bounds = row.visuals.mesh_bounds;
+            let middle = if bounds.is_positive() {
+                bounds.center().y
+            } else {
+                leading / 2.0
+            };
+            at.y + row.pos.y + middle
+        },
     );
-    painter.galley(at, galley.clone(), colour);
-    let mut height = galley.size().y.max(leading);
-    if !titled.post.is_empty() {
-        let post = width(painter, &titled.post, size, look);
-        let gap = Metrics::of(size, look).gap;
-        let (end_x, last_middle) = galley
-            .rows
-            .last()
-            .map(|row| (row.rect().right(), ink_middle(row)))
-            .unwrap_or((0.0, at.y + leading / 2.0));
-        let (x, middle) = if titled.name.is_empty() {
-            (at.x + pre, at.y + leading / 2.0)
-        } else if end_x + gap + post <= width_room {
-            (at.x + end_x + gap, last_middle)
-        } else {
-            height += leading;
-            (at.x, last_middle + leading)
-        };
-        draw(
-            painter,
-            pos2(x, middle),
-            &titled.post,
-            size,
-            look,
-            colour,
-            1.0,
-        );
-    }
-    height
+    galley.size().y.max(leading)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn labels(attrs: &[Attr]) -> Vec<&'static str> {
-        attrs.iter().map(|attr| attr.label).collect()
+    fn labels(marks: &[Mark]) -> Vec<&'static str> {
+        marks.iter().map(|mark| mark.attr.label).collect()
+    }
+
+    /// 記号を書かれた位置に戻した番組名。
+    fn spelled(title: &str) -> String {
+        let titled = titled(title);
+        let mut out = String::new();
+        let mut from = 0;
+        for mark in &titled.marks {
+            out.push_str(&titled.name[from..mark.at]);
+            out.push_str(&format!("<{}>", mark.attr.label));
+            from = mark.at;
+        }
+        out + &titled.name[from..]
     }
 
     #[test]
-    fn enclosed_letters_become_badges() {
-        let got = titled("🈟連続テレビ小説　架空の朝🈑🈔", "");
-        assert_eq!(got.name, "連続テレビ小説　架空の朝");
-        assert_eq!(labels(&got.pre), vec!["新"]);
-        assert_eq!(labels(&got.post), vec!["字", "二"]);
+    fn marks_stay_where_they_are_written() {
+        assert_eq!(
+            spelled("🈟連続テレビ小説　架空の朝🈑🈔"),
+            "<新>連続テレビ小説　架空の朝<字><二>"
+        );
+        assert_eq!(spelled("🈑🈞ニュース"), "<字><再>ニュース");
+        assert_eq!(spelled("ドラマ🈞🈟"), "ドラマ<再><新>");
+        assert_eq!(spelled("架空劇場🈑　第3話"), "架空劇場<字>　第3話");
+        assert_eq!(spelled("[字] ニュース [再] "), "<字>ニュース<再>");
+        assert_eq!(spelled("🈑"), "<字>");
+        assert_eq!(spelled("番組"), "番組");
+    }
+
+    #[test]
+    fn a_title_splits_into_its_ends_and_its_middle() {
+        let got = titled("🈟架空🈑劇場🈔🈞");
+        let (lead, inner, tail) = got.split();
+        assert_eq!(labels(lead), vec!["新"]);
+        assert_eq!(labels(inner), vec!["字"]);
+        assert_eq!(labels(tail), vec!["二", "再"]);
     }
 
     #[test]
     fn legacy_and_substituted_forms_are_read() {
-        let got = titled("[新]ドラマ(字)【無料】 [4K]", "");
-        assert_eq!(got.name, "ドラマ");
-        assert_eq!(labels(&got.pre), vec!["新"]);
-        assert_eq!(labels(&got.post), vec!["字", "無", "4K"]);
-        assert_eq!(titled("[COOL]な番組", "").name, "[COOL]な番組");
-        let got = titled("【字】[二]（解）ニュース ［生］", "");
-        assert_eq!(labels(&got.pre), vec!["生"]);
-        assert_eq!(labels(&got.post), vec!["字", "二", "解"]);
-        assert_eq!(got.name, "ニュース");
-        assert_eq!(titled("[字/日英]映画", "").name, "[字/日英]映画");
-        assert_eq!(titled("(A)組", "").name, "(A)組");
+        assert_eq!(
+            spelled("[新]ドラマ(字)【無料】 [4K]"),
+            "<新>ドラマ<字><無><4K>"
+        );
+        assert_eq!(
+            spelled("【字】[二]（解）ニュース ［生］"),
+            "<字><二><解>ニュース<生>"
+        );
+        for plain in ["[COOL]な番組", "[字/日英]映画", "(A)組"] {
+            assert_eq!(spelled(plain), plain);
+        }
     }
 
     #[test]
-    fn attributes_in_the_detail_count() {
-        let got = titled("番組", "🈖音声解説あり");
-        assert_eq!(labels(&got.post), vec!["解"]);
-        assert_eq!(cleaned("🈖音声解説あり"), "音声解説あり");
+    fn a_repeated_letter_repeats() {
+        assert_eq!(spelled("🈑番組🈑"), "<字>番組<字>");
     }
 
     #[test]
-    fn free_is_shown_as_written() {
-        assert_eq!(labels(&titled("🈚番組", "").post), vec!["無"]);
-        assert!(titled("番組", "").post.is_empty());
-    }
-
-    #[test]
-    fn a_repeated_letter_makes_one_badge() {
-        assert_eq!(labels(&titled("🈑番組🈑", "🈑").post), vec!["字"]);
+    fn the_name_keeps_room_for_the_marks_inside_it() {
+        let context = egui::Context::default();
+        let mut seen = false;
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            seen = true;
+            let painter = ui.painter();
+            let got = titled("🈟AAA🈑🈔 BBB BBB🈞");
+            let room = |wide: f32| {
+                let mut job = LayoutJob::simple(
+                    got.name.clone(),
+                    FontId::proportional(20.0),
+                    Color32::WHITE,
+                    wide,
+                );
+                job.sections[0].format.line_height = Some(24.0);
+                lay(painter, job, &got.marks, 20.0, Look::Coloured)
+            };
+            let slots = |galley: &Galley| -> Vec<(f32, f32)> {
+                galley
+                    .rows
+                    .iter()
+                    .flat_map(|row| &row.glyphs)
+                    .filter(|glyph| glyph.chr == SLOT)
+                    .map(|glyph| (glyph.pos.x, glyph.advance_width))
+                    .collect()
+            };
+            let one = room(f32::INFINITY);
+            let found = slots(&one);
+            assert_eq!(found.len(), 4);
+            assert_eq!(found[0].0, 0.0);
+            let gap = Metrics::of(20.0, Look::Coloured).gap;
+            for (index, (_, wide)) in found.iter().enumerate() {
+                let badge = width(painter, &got.marks[index..=index], 20.0, Look::Coloured);
+                let lead = if follows_text(&got.marks, index) {
+                    gap
+                } else {
+                    0.0
+                };
+                assert!((wide - badge - lead).abs() < 1.0, "{index}: {wide}");
+            }
+            assert_eq!(one.size().y, 24.0);
+            let folded = room(one.size().x * 0.6);
+            assert!(folded.rows.len() > 1);
+            assert_eq!(slots(&folded).len(), 4);
+            assert_eq!(folded.size().y, 24.0 * folded.rows.len() as f32);
+        });
+        assert!(seen);
     }
 
     #[test]
@@ -830,8 +950,6 @@ mod tests {
 
     #[test]
     fn unknown_enclosed_letters_are_only_removed() {
-        let got = titled("🈗天気🈙映画", "");
-        assert_eq!(got.name, "天気映画");
-        assert!(got.post.is_empty());
+        assert_eq!(spelled("🈗天気🈙映画"), "天気映画");
     }
 }
